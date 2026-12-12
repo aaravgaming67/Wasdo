@@ -209,8 +209,13 @@ export function BookingPassModal({
             const isPayAtCafe =
               booking.paymentMode === 'pay_at_cafe' &&
               (booking.balanceDueAtCafe ?? cafeShare) > 0;
-            const paidNow =
-              booking.amountPaidNow ?? (isPayAtCafe ? fee : booking.totalAmount);
+            const hasOnlinePrepayment =
+              Boolean(booking.platformFeeUtr) ||
+              booking.paymentMethod === 'razorpay' ||
+              !isPayAtCafe;
+            const paidNow = hasOnlinePrepayment
+              ? booking.amountPaidNow ?? (isPayAtCafe ? fee : booking.totalAmount)
+              : 0;
             const dueAtCafe =
               booking.balanceDueAtCafe ?? (isPayAtCafe ? cafeShare : 0);
 
@@ -226,22 +231,33 @@ export function BookingPassModal({
                     ₹{cafeShare}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-[#6B7280]">
-                  <span>Wasdo Booking Fee (8248014569@ptyes)</span>
-                  <span className="font-mono text-[#111827] tabular-nums">
-                    ₹{fee}
-                  </span>
-                </div>
-                {isPayAtCafe && (
+                {hasOnlinePrepayment ? (
+                  <>
+                    <div className="flex items-center justify-between text-[#6B7280]">
+                      <span>Wasdo Booking Fee (8248014569@ptyes)</span>
+                      <span className="font-mono text-[#111827] tabular-nums">
+                        ₹{fee}
+                      </span>
+                    </div>
+                    {isPayAtCafe && (
+                      <div className="flex items-center justify-between text-[#6B7280]">
+                        <span>Paid Online Now</span>
+                        <span className="font-mono font-semibold text-[#111827] tabular-nums">
+                          ₹{paidNow}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                ) : (
                   <div className="flex items-center justify-between text-[#6B7280]">
                     <span>Paid Online Now</span>
                     <span className="font-mono font-semibold text-[#111827] tabular-nums">
-                      ₹{paidNow}
+                      ₹0
                     </span>
                   </div>
                 )}
                 <div className="flex items-center justify-between text-[#6B7280]">
-                  <span>Payment Ref</span>
+                  <span>Booking Ref</span>
                   <span className="font-mono text-[#111827]">
                     {booking.paymentId}
                   </span>
@@ -257,7 +273,9 @@ export function BookingPassModal({
                 <div className="flex items-center justify-between text-[#6B7280]">
                   <span>Payment Mode</span>
                   <span className="text-[#111827] text-right">
-                    {booking.paymentDetail}
+                    {isPayAtCafe && !hasOnlinePrepayment
+                      ? `Pay directly at ${booking.cafeName}`
+                      : booking.paymentDetail}
                   </span>
                 </div>
 

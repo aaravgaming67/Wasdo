@@ -1,5 +1,13 @@
-import { Compass, LayoutDashboard, LogOut, Ticket, User } from 'lucide-react';
+import {
+  ClipboardList,
+  Compass,
+  LayoutDashboard,
+  LogOut,
+  Ticket,
+  User,
+} from 'lucide-react';
 import type { AppTab, UserSession } from '../types/wasdo';
+import { isPlatformAdminEmail } from '../lib/payments';
 
 interface NavbarProps {
   user: UserSession;
@@ -19,6 +27,7 @@ export function Navbar({
   isOnboardingLocked = false,
 }: NavbarProps) {
   const isOwner = user.role === 'owner';
+  const isPlatformAdmin = isPlatformAdminEmail(user.email);
 
   return (
     <>
@@ -68,6 +77,19 @@ export function Navbar({
                   >
                     Gamer Feed
                   </button>
+                  {isPlatformAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectTab('platform')}
+                      className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                        activeTab === 'platform'
+                          ? 'text-[#111827] border-[#111827]'
+                          : 'text-[#6B7280] border-transparent hover:text-[#111827]'
+                      }`}
+                    >
+                      Weekly Ledger
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onSelectTab('profile')}
@@ -104,6 +126,19 @@ export function Navbar({
                   >
                     My Passes{passesCount > 0 ? ` (${passesCount})` : ''}
                   </button>
+                  {isPlatformAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectTab('platform')}
+                      className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                        activeTab === 'platform'
+                          ? 'text-[#111827] border-[#111827]'
+                          : 'text-[#6B7280] border-transparent hover:text-[#111827]'
+                      }`}
+                    >
+                      Weekly Ledger
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onSelectTab('profile')}
@@ -140,7 +175,11 @@ export function Navbar({
           aria-label="Mobile bottom navigation"
           className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E7EB] pb-safe"
         >
-          <div className="grid grid-cols-3 h-15 items-center max-w-md mx-auto">
+          <div
+            className={`grid ${
+              isPlatformAdmin ? 'grid-cols-4' : 'grid-cols-3'
+            } h-15 items-center max-w-md mx-auto`}
+          >
             {isOwner ? (
               <>
                 <button
@@ -174,6 +213,24 @@ export function Navbar({
                     Feed
                   </span>
                 </button>
+
+                {isPlatformAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('platform')}
+                    className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      activeTab === 'platform' ? 'text-[#111827]' : 'text-[#6B7280]'
+                    }`}
+                  >
+                    <ClipboardList
+                      className="w-5 h-5"
+                      strokeWidth={activeTab === 'platform' ? 2.25 : 1.75}
+                    />
+                    <span className="text-[11px] font-medium tracking-tight leading-none">
+                      Ledger
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -224,6 +281,24 @@ export function Navbar({
                     Passes{passesCount > 0 ? ` (${passesCount})` : ''}
                   </span>
                 </button>
+
+                {isPlatformAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('platform')}
+                    className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      activeTab === 'platform' ? 'text-[#111827]' : 'text-[#6B7280]'
+                    }`}
+                  >
+                    <ClipboardList
+                      className="w-5 h-5"
+                      strokeWidth={activeTab === 'platform' ? 2.25 : 1.75}
+                    />
+                    <span className="text-[11px] font-medium tracking-tight leading-none">
+                      Ledger
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"

@@ -135,14 +135,19 @@ export function MyPassesView({
                 <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-3 sm:pt-0 border-t sm:border-t-0 border-[#E5E7EB] shrink-0">
                   <div className="sm:text-right">
                     <span className="font-mono text-base font-bold text-[#111827] tabular-nums">
-                      ₹{booking.totalAmount}
+                      ₹{booking.cafePayoutAmount ?? booking.totalAmount}
                     </span>
                     {booking.paymentMode === 'pay_at_cafe' &&
                       (booking.balanceDueAtCafe ?? 0) > 0 && (
                         <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
-                          {booking.cafeBalanceSettled
-                            ? `₹${booking.amountPaidNow ?? 5} fee · Counter paid`
-                            : `₹${booking.amountPaidNow ?? 5} paid · ₹${booking.balanceDueAtCafe} due at cafe`}
+                          {booking.platformFeeUtr ||
+                          booking.paymentMethod === 'razorpay'
+                            ? booking.cafeBalanceSettled
+                              ? `₹${booking.amountPaidNow ?? 5} fee · Counter paid`
+                              : `₹${booking.amountPaidNow ?? 5} paid · ₹${booking.balanceDueAtCafe} due at cafe`
+                            : booking.cafeBalanceSettled
+                              ? 'Paid at cafe counter'
+                              : `Pay ₹${booking.balanceDueAtCafe} at cafe`}
                         </p>
                       )}
                   </div>

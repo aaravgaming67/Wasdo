@@ -884,9 +884,9 @@ export function CafeOnboardingWizard({
                 Link cafe UPI or bank account *
               </h2>
               <p className="text-xs text-[#6B7280] mt-0.5">
-                100% of your station &amp; snack fees go to your linked account.
-                Gamers pay a separate ₹{WASDO_BOOKING_FEE_INR} Wasdo online
-                booking fee.
+                Gamers pay 100% of station &amp; snack fees directly at your
+                counter or cafe UPI/bank. Wasdo collects ₹
+                {WASDO_BOOKING_FEE_INR} per booking weekly.
               </p>
             </div>
 

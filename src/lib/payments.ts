@@ -1,6 +1,11 @@
 export const WASDO_BOOKING_FEE_INR = 5;
 export const WASDO_UPI_NUMBER = '8248014569';
 export const WASDO_UPI_ID = '8248014569@ptyes';
+export const WASDO_ADMIN_EMAIL = 'aarav.kudva67@gmail.com';
+
+export function isPlatformAdminEmail(email?: string): boolean {
+  return Boolean(email && email.trim().toLowerCase() === WASDO_ADMIN_EMAIL);
+}
 
 export interface PaymentGatewayConfig {
   razorpayEnabled: boolean;
@@ -109,7 +114,7 @@ export async function createRazorpayOrder(payload: {
   cafeId: string;
   cafeName: string;
   seats: string;
-  paymentOption?: 'pay_now' | 'pay_at_cafe';
+  paymentOption?: 'pay_at_cafe';
   cafeRazorpayAccountId?: string;
 }): Promise<CreatedRazorpayOrder> {
   const res = await fetch('/api/payments/create-order', {

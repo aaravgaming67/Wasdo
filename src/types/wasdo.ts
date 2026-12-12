@@ -150,4 +150,4 @@ export interface Booking {
   createdAt: string;
 }
 
-export type AppTab = 'explore' | 'passes' | 'profile' | 'partner';
+export type AppTab = 'explore' | 'passes' | 'profile' | 'partner' | 'platform';

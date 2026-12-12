@@ -645,6 +645,33 @@ export function subscribeUserBookings(
   };
 }
 
+export function subscribeAdminAllBookings(
+  onData: (bookings: Booking[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(collection(db, 'bookings'), limit(250));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDocToBooking(d.id, d.data() as Record<string, unknown>))
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'bookings');
+      } catch (wrapped) {
+        onError?.(wrapped as Error);
+      }
+    }
+  );
+}
+
 export function subscribeCafeSeatLocks(
   cafeId: string,
   onData: (locks: SeatLock[]) => void,

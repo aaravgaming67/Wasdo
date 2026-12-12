@@ -18,7 +18,6 @@ const PLATFORM_BOOKING_FEE_INR = 5;
 const WASDO_UPI_NUMBER = process.env.WASDO_UPI_NUMBER || '8248014569';
 const WASDO_UPI_ID = process.env.WASDO_UPI_ID || `${WASDO_UPI_NUMBER}@ptyes`;
 
-const RAZORPAY_ACCOUNT_ID_PATTERN = /^acc_[A-Za-z0-9]{10,24}$/;
 const RAZORPAY_ID_PATTERN = /^[A-Za-z0-9_]{8,64}$/;
 const HEX_64_PATTERN = /^[a-f0-9]{64}$/i;
 const VALID_BOOKING_STATUSES = new Set([
@@ -251,8 +250,7 @@ async function startServer() {
 
     const body = req.body as Record<string, unknown>;
     const cafeAmountInr = Number(body?.cafeAmountInr);
-    const paymentOption =
-      body?.paymentOption === 'pay_at_cafe' ? 'pay_at_cafe' : 'pay_now';
+    const paymentOption = 'pay_at_cafe';
     const cafeId =
       typeof body?.cafeId === 'string' ? body.cafeId.trim().slice(0, 64) : '';
     const cafeName =
@@ -261,10 +259,6 @@ async function startServer() {
         : 'Gaming Cafe';
     const seats =
       typeof body?.seats === 'string' ? body.seats.trim().slice(0, 80) : 'Station';
-    const cafeRazorpayAccountId =
-      typeof body?.cafeRazorpayAccountId === 'string'
-        ? body.cafeRazorpayAccountId.trim()
-        : '';
 
     if (
       !Number.isFinite(cafeAmountInr) ||
@@ -276,12 +270,8 @@ async function startServer() {
     }
 
     const roundedCafeAmount = Math.round(cafeAmountInr);
-    const chargeInr =
-      paymentOption === 'pay_at_cafe'
-        ? PLATFORM_BOOKING_FEE_INR
-        : roundedCafeAmount + PLATFORM_BOOKING_FEE_INR;
+    const chargeInr = PLATFORM_BOOKING_FEE_INR;
     const totalPaise = chargeInr * 100;
-    const cafePaise = roundedCafeAmount * 100;
 
     const receipt = `wsd_${Date.now().toString(36)}_${crypto
       .randomBytes(3)
@@ -297,33 +287,11 @@ async function startServer() {
         seats,
         paymentOption,
         cafeAmountInr: String(roundedCafeAmount),
-        cafeBalanceDueInr:
-          paymentOption === 'pay_at_cafe' ? String(roundedCafeAmount) : '0',
+        cafeBalanceDueInr: String(roundedCafeAmount),
         wasdoBookingFeeInr: String(PLATFORM_BOOKING_FEE_INR),
         wasdoUpiNumber: WASDO_UPI_NUMBER,
       },
     };
-
-    // Only attach Razorpay Route transfer when collecting full amount online
-    if (
-      paymentOption === 'pay_now' &&
-      cafeRazorpayAccountId &&
-      RAZORPAY_ACCOUNT_ID_PATTERN.test(cafeRazorpayAccountId)
-    ) {
-      orderPayload.transfers = [
-        {
-          account: cafeRazorpayAccountId,
-          amount: cafePaise,
-          currency: 'INR',
-          notes: {
-            cafeId,
-            seats,
-            purpose: 'Wasdo gaming cafe station & snack payout',
-          },
-          on_hold: false,
-        },
-      ];
-    }
 
     try {
       const authHeader = Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString(

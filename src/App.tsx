@@ -13,6 +13,7 @@ import {
   createBooking,
   createCafeInCloud,
   signOutUserAccount,
+  subscribeAdminAllBookings,
   subscribeAuthState,
   subscribeCafeSeatLocks,
   subscribeListedCafes,
@@ -39,8 +40,10 @@ import { MyPassesView } from './components/MyPassesView';
 import { ProfileView } from './components/ProfileView';
 import { CafeOnboardingWizard } from './components/CafeOnboardingWizard';
 import { CafeAdminDashboard } from './components/CafeAdminDashboard';
+import { PlatformLedgerView } from './components/PlatformLedgerView';
 import { Toast } from './components/Toast';
 import { getAllCafeLoyaltyCards } from './lib/loyalty';
+import { isPlatformAdminEmail } from './lib/payments';
 
 function generatePassCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
@@ -55,6 +58,7 @@ export default function App() {
   const [cafes, setCafes] = useState<Cafe[]>([]);
   const [cafesLoaded, setCafesLoaded] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [adminBookings, setAdminBookings] = useState<Booking[]>([]);
   const [seatLocks, setSeatLocks] = useState<SeatLock[]>([]);
 
   const [selectedCafeId, setSelectedCafeId] = useState<string | null>(null);
@@ -99,12 +103,14 @@ export default function App() {
   }, []);
 
   const currentUid = currentUser?.uid || null;
+  const isPlatformAdmin = isPlatformAdminEmail(currentUser?.email);
 
   // 2. Live Cloud Firestore listeners (gated strictly on authReady && currentUid)
   useEffect(() => {
     if (!authReady || !currentUid) {
       setCafes([]);
       setBookings([]);
+      setAdminBookings([]);
       setCafesLoaded(false);
       return;
     }
@@ -131,11 +137,18 @@ export default function App() {
       }
     );
 
+    const unsubAdminBookings = isPlatformAdmin
+      ? subscribeAdminAllBookings((allBookings) => {
+          setAdminBookings(allBookings);
+        })
+      : undefined;
+
     return () => {
       unsubCafes();
       unsubBookings();
+      unsubAdminBookings?.();
     };
-  }, [authReady, currentUid, showToast]);
+  }, [authReady, currentUid, isPlatformAdmin, showToast]);
 
   // 3. Real-time zero-PII SeatLocks listener for the currently viewed cafe
   useEffect(() => {
@@ -278,7 +291,7 @@ export default function App() {
       loyaltyDiscountAmount: pendingDraft.loyaltyDiscountAmount,
       platformFee: pendingDraft.platformFee,
       cafePayoutAmount: pendingDraft.cafePayoutAmount,
-      totalAmount: pendingDraft.totalAmount,
+      totalAmount: Math.max(5, pendingDraft.cafePayoutAmount),
       amountPaidNow: payment.amountPaidNow,
       balanceDueAtCafe: payment.balanceDueAtCafe,
       cafeBalanceSettled: payment.balanceDueAtCafe === 0,
@@ -436,6 +449,12 @@ export default function App() {
               setActiveTab('explore');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+          />
+        ) : activeTab === 'platform' && isPlatformAdmin ? (
+          <PlatformLedgerView
+            bookings={adminBookings}
+            cafes={cafes}
+            adminEmail={currentUser.email}
           />
         ) : activeTab === 'profile' ? (
           <ProfileView
