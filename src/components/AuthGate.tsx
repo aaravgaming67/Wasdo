@@ -2,8 +2,6 @@ import { useState } from 'react';
 import { Camera, Check } from 'lucide-react';
 import type { UserSession } from '../types/wasdo';
 import {
-  DEMO_GAMER_CREDENTIALS,
-  DEMO_OWNER_CREDENTIALS,
   registerUserAccount,
   signInUserAccount,
 } from '../services/wasdoStore';
@@ -25,20 +23,6 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-
-  const handleQuickFill = (target: 'gamer' | 'owner') => {
-    setMode('signin');
-    setError('');
-    if (target === 'owner') {
-      setEmail(DEMO_OWNER_CREDENTIALS.email);
-      setPassword(DEMO_OWNER_CREDENTIALS.password);
-      setIsCafeOwner(true);
-    } else {
-      setEmail(DEMO_GAMER_CREDENTIALS.email);
-      setPassword(DEMO_GAMER_CREDENTIALS.password);
-      setIsCafeOwner(false);
-    }
-  };
 
   const handleSignUpAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -138,7 +122,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
           <div className="rounded-2xl overflow-hidden border border-[#E5E7EB] bg-[#F8F9FA]">
             <img
               src="/src/assets/images/cafe_kuro_arena_1797040921529.jpg"
-              alt="Kuro Arena gaming stations on the Wasdo network"
+              alt="High-refresh gaming stations on the Wasdo network"
               referrerPolicy="no-referrer"
               className="w-full aspect-[16/10] object-cover"
             />
@@ -442,36 +426,6 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                     : 'Sign In to Wasdo'}
             </button>
           </form>
-
-          {/* Quick-Fill Demo Buttons */}
-          <div className="mt-4 p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-2.5">
-            <p className="text-xs font-medium text-[#374151]">
-              Quick-fill demo accounts for testing
-            </p>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleQuickFill('gamer')}
-                className="min-h-[42px] px-3 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer text-left"
-              >
-                <span className="block font-semibold">Demo Gamer</span>
-                <span className="block text-[11px] text-[#6B7280] truncate">
-                  gamer@wasdo.in
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickFill('owner')}
-                className="min-h-[42px] px-3 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer text-left"
-              >
-                <span className="block font-semibold">Demo Admin</span>
-                <span className="block text-[11px] text-[#6B7280] truncate">
-                  owner@kuroarena.in
-                </span>
-              </button>
-            </div>
-          </div>
         </div>
       </main>
     </div>

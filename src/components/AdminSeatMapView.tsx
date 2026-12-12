@@ -1,0 +1,550 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Gamepad2, Monitor } from 'lucide-react';
+import type { Booking, BookingStatus, Cafe } from '../types/wasdo';
+
+interface AdminSeatMapViewProps {
+  cafe: Cafe;
+  cafeBookings: Booking[];
+  onUpdateBookingStatus: (bookingId: string, status: BookingStatus) => Promise<void>;
+  onToggleCafeBalanceSettled: (bookingId: string, settled: boolean) => Promise<void>;
+}
+
+const TIME_SLOTS = [
+  '10:00 AM',
+  '11:00 AM',
+  '12:00 PM',
+  '01:00 PM',
+  '02:00 PM',
+  '03:00 PM',
+  '04:00 PM',
+  '05:00 PM',
+  '06:00 PM',
+  '07:00 PM',
+  '08:00 PM',
+  '09:00 PM',
+  '10:00 PM',
+];
+
+const BOOKING_STATUS_LABEL: Record<BookingStatus, string> = {
+  confirmed: 'Confirmed',
+  'checked-in': 'Checked In',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
+
+function getUpcomingDays(count = 7) {
+  const days: {
+    iso: string;
+    dayShort: string;
+    dateNum: string;
+    monthShort: string;
+  }[] = [];
+  const base = new Date();
+  for (let i = 0; i < count; i++) {
+    const d = new Date(base);
+    d.setDate(base.getDate() + i);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(d.getDate()).padStart(2, '0')}`;
+    const dayShort =
+      i === 0 ? 'Today' : d.toLocaleDateString('en-IN', { weekday: 'short' });
+    const dateNum = String(d.getDate());
+    const monthShort = d.toLocaleDateString('en-IN', { month: 'short' });
+    days.push({ iso, dayShort, dateNum, monthShort });
+  }
+  return days;
+}
+
+function getConsolePrefix(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.includes('ps5') || lower.includes('playstation 5')) return 'PS5';
+  if (lower.includes('ps4') || lower.includes('playstation 4')) return 'PS4';
+  if (lower.includes('xbox')) return 'XBX';
+  if (lower.includes('switch') || lower.includes('nintendo')) return 'NSW';
+  const letters = name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return letters.slice(0, 3) || 'CON';
+}
+
+function extractBookingSeats(b: Booking): string[] {
+  if (b.selectedSeats && b.selectedSeats.length > 0) return b.selectedSeats;
+  if (b.seatAssigned) {
+    return b.seatAssigned
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+export function AdminSeatMapView({
+  cafe,
+  cafeBookings,
+  onUpdateBookingStatus,
+  onToggleCafeBalanceSettled,
+}: AdminSeatMapViewProps) {
+  const upcomingDays = useMemo(() => getUpcomingDays(7), []);
+  const hasConsoles = cafe.hasConsoles && cafe.consoles.length > 0;
+
+  const [selectedDate, setSelectedDate] = useState<string>(upcomingDays[0].iso);
+  const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>('06:00 PM');
+  const [inspectedSeatCode, setInspectedSeatCode] = useState<string | null>(
+    null
+  );
+
+  // Reset inspected seat when switching cafe, date, or time slot
+  useEffect(() => {
+    setInspectedSeatCode(null);
+  }, [cafe.id, selectedDate, selectedTimeSlot]);
+
+  const activeBookings = useMemo(
+    () => cafeBookings.filter((b) => b.bookingStatus !== 'cancelled'),
+    [cafeBookings]
+  );
+
+  // Count booked seats per day (for quick glance on date selector)
+  const bookedSeatsByDate = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of activeBookings) {
+      const seatCount = extractBookingSeats(b).length || b.quantity || 1;
+      counts.set(b.date, (counts.get(b.date) || 0) + seatCount);
+    }
+    return counts;
+  }, [activeBookings]);
+
+  // Count booked seats per time slot on selected date
+  const bookedSeatsBySlot = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of activeBookings) {
+      if (b.date !== selectedDate) continue;
+      const seatCount = extractBookingSeats(b).length || b.quantity || 1;
+      counts.set(b.timeSlot, (counts.get(b.timeSlot) || 0) + seatCount);
+    }
+    return counts;
+  }, [activeBookings, selectedDate]);
+
+  // Map seat code -> Booking for the selected date & time slot
+  const seatBookingMap = useMemo(() => {
+    const map = new Map<string, Booking>();
+    for (const b of activeBookings) {
+      if (b.date === selectedDate && b.timeSlot === selectedTimeSlot) {
+        for (const code of extractBookingSeats(b)) {
+          map.set(code, b);
+        }
+      }
+    }
+    return map;
+  }, [activeBookings, selectedDate, selectedTimeSlot]);
+
+  // Build exact same PC Zone seats as gamer floor map
+  const pcStations = useMemo(() => {
+    const count = Math.max(1, Math.min(40, cafe.pcSpecs.pcCount));
+    return Array.from({ length: count }, (_, idx) => ({
+      code: `PC-${String(idx + 1).padStart(2, '0')}`,
+      label: `Gaming PC (${cafe.pcSpecs.gpu} · ${cafe.pcSpecs.monitorHz}Hz)`,
+      pricePerHour: cafe.hourlyPcPrice,
+    }));
+  }, [cafe]);
+
+  // Build exact same Console Pods as gamer floor map
+  const consoleGroups = useMemo(() => {
+    if (!hasConsoles) return [];
+    const usedPrefixes = new Map<string, number>();
+    return cafe.consoles.map((con) => {
+      const basePrefix = getConsolePrefix(con.name);
+      const seenCount = usedPrefixes.get(basePrefix) || 0;
+      usedPrefixes.set(basePrefix, seenCount + 1);
+      const prefix =
+        seenCount > 0 ? `${basePrefix}${seenCount + 1}` : basePrefix;
+
+      const pods = Array.from(
+        { length: Math.max(1, Math.min(16, con.count)) },
+        (_, idx) => ({
+          code: `${prefix}-${String(idx + 1).padStart(2, '0')}`,
+          label: con.name,
+          pricePerHour: con.pricePerHour,
+        })
+      );
+      return { console: con, pods };
+    });
+  }, [cafe.consoles, hasConsoles]);
+
+  const totalStations =
+    pcStations.length +
+    consoleGroups.reduce((sum, g) => sum + g.pods.length, 0);
+  const bookedCount = seatBookingMap.size;
+  const availableCount = Math.max(0, totalStations - bookedCount);
+
+  const inspectedBooking = inspectedSeatCode
+    ? seatBookingMap.get(inspectedSeatCode) || null
+    : null;
+
+  const inspectedStationMeta = useMemo(() => {
+    if (!inspectedSeatCode) return null;
+    const pc = pcStations.find((s) => s.code === inspectedSeatCode);
+    if (pc) return pc;
+    for (const g of consoleGroups) {
+      const pod = g.pods.find((p) => p.code === inspectedSeatCode);
+      if (pod) return pod;
+    }
+    return null;
+  }, [inspectedSeatCode, pcStations, consoleGroups]);
+
+  return (
+    <section className="space-y-5">
+      {/* Date & Time Slot Controls */}
+      <div className="p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-[#111827]">
+              Live Station Occupancy
+            </h2>
+            <p className="text-xs text-[#6B7280] mt-0.5">
+              Pick a date and time slot to see which PCs and console pods are
+              booked or available. Tap any booked seat to manage check-in or
+              counter payment.
+            </p>
+          </div>
+          <p className="text-xs font-mono text-[#111827] tabular-nums shrink-0">
+            <strong>{bookedCount}</strong> Booked ·{' '}
+            <strong>{availableCount}</strong> Available · {totalStations} Total
+          </p>
+        </div>
+
+        {/* Date Selector */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          {upcomingDays.map((d) => {
+            const active = selectedDate === d.iso;
+            const dayBooked = bookedSeatsByDate.get(d.iso) || 0;
+            return (
+              <button
+                key={d.iso}
+                type="button"
+                onClick={() => setSelectedDate(d.iso)}
+                className={`min-w-[74px] px-3 py-2 rounded-xl border text-center shrink-0 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                }`}
+              >
+                <p
+                  className={`text-[11px] ${
+                    active ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                  }`}
+                >
+                  {d.dayShort}
+                </p>
+                <p className="font-mono text-sm font-bold tabular-nums mt-0.5">
+                  {d.dateNum} {d.monthShort}
+                </p>
+                {dayBooked > 0 && (
+                  <p
+                    className={`text-[10px] font-mono tabular-nums mt-0.5 ${
+                      active ? 'text-[#D1D5DB]' : 'text-[#111827]'
+                    }`}
+                  >
+                    {dayBooked} booked
+                  </p>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Time Slot Grid */}
+        <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-7 gap-2">
+          {TIME_SLOTS.map((slot) => {
+            const active = selectedTimeSlot === slot;
+            const slotCount = bookedSeatsBySlot.get(slot) || 0;
+            return (
+              <button
+                key={slot}
+                type="button"
+                onClick={() => setSelectedTimeSlot(slot)}
+                className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-mono transition-colors cursor-pointer tabular-nums flex items-center justify-center gap-1 ${
+                  active
+                    ? 'bg-[#111827] text-white border-[#111827] font-semibold'
+                    : slotCount > 0
+                      ? 'bg-white text-[#111827] border-[#111827] font-medium'
+                      : 'bg-white text-[#374151] border-[#E5E7EB] hover:border-[#111827]'
+                }`}
+              >
+                <span>{slot}</span>
+                {slotCount > 0 && (
+                  <span
+                    className={
+                      active ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                    }
+                  >
+                    ({slotCount})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Floor Map Legend & Stations Grid */}
+      <div className="p-5 sm:p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-6">
+        {/* Clean Legend */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E5E7EB]">
+          <p className="text-xs font-mono text-[#374151] tabular-nums">
+            Floor Map · {selectedDate} · {selectedTimeSlot}
+          </p>
+          <div className="flex items-center gap-4 text-xs text-[#4B5563]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3.5 h-3.5 rounded bg-white border border-[#111827]" />
+              Available ({availableCount})
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3.5 h-3.5 rounded bg-[#111827] border border-[#111827]" />
+              Booked ({bookedCount})
+            </span>
+          </div>
+        </div>
+
+        {/* PC Zone */}
+        <div className="space-y-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[#111827] inline-flex items-center gap-2">
+              <Monitor className="w-4 h-4" />
+              <span>PC Zone ({pcStations.length} Rigs)</span>
+            </h3>
+            <span className="text-xs text-[#6B7280] font-mono tabular-nums">
+              {cafe.pcSpecs.gpu} · {cafe.pcSpecs.monitorHz}Hz · ₹
+              {cafe.hourlyPcPrice}/hr
+            </span>
+          </div>
+
+          <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2.5">
+            {pcStations.map((st) => {
+              const booking = seatBookingMap.get(st.code);
+              const isBooked = Boolean(booking);
+              const isInspected = inspectedSeatCode === st.code;
+              const firstName = booking?.gamerName.split(' ')[0] || '';
+
+              return (
+                <button
+                  key={st.code}
+                  type="button"
+                  onClick={() =>
+                    setInspectedSeatCode((curr) =>
+                      curr === st.code ? null : st.code
+                    )
+                  }
+                  className={`min-h-[60px] px-2 py-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center ${
+                    isBooked
+                      ? isInspected
+                        ? 'bg-[#111827] text-white border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                        : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
+                      : isInspected
+                        ? 'bg-white text-[#111827] border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                        : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                  }`}
+                >
+                  <span className="font-mono text-xs font-semibold tabular-nums">
+                    {st.code}
+                  </span>
+                  <span
+                    className={`text-[10px] mt-0.5 truncate max-w-full ${
+                      isBooked ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                    }`}
+                  >
+                    {isBooked ? firstName || 'Booked' : 'Free'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Console Pods (only if cafe offers consoles) */}
+        {consoleGroups.length > 0 && (
+          <div className="pt-5 border-t border-[#E5E7EB] space-y-5">
+            {consoleGroups.map((group) => (
+              <div key={group.console.id} className="space-y-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[#111827] inline-flex items-center gap-2">
+                    <Gamepad2 className="w-4 h-4" />
+                    <span>
+                      {group.console.name} ({group.pods.length}{' '}
+                      {group.pods.length === 1 ? 'Pod' : 'Pods'})
+                    </span>
+                  </h3>
+                  <span className="text-xs text-[#6B7280] font-mono tabular-nums">
+                    ₹{group.console.pricePerHour}/hr
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-2.5">
+                  {group.pods.map((pod) => {
+                    const booking = seatBookingMap.get(pod.code);
+                    const isBooked = Boolean(booking);
+                    const isInspected = inspectedSeatCode === pod.code;
+                    const firstName = booking?.gamerName.split(' ')[0] || '';
+
+                    return (
+                      <button
+                        key={pod.code}
+                        type="button"
+                        onClick={() =>
+                          setInspectedSeatCode((curr) =>
+                            curr === pod.code ? null : pod.code
+                          )
+                        }
+                        className={`min-h-[60px] px-2.5 py-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center ${
+                          isBooked
+                            ? isInspected
+                              ? 'bg-[#111827] text-white border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                              : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
+                            : isInspected
+                              ? 'bg-white text-[#111827] border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                              : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                        }`}
+                      >
+                        <span className="font-mono text-xs font-semibold tabular-nums">
+                          {pod.code}
+                        </span>
+                        <span
+                          className={`text-[10px] mt-0.5 truncate max-w-full ${
+                            isBooked ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                          }`}
+                        >
+                          {isBooked ? firstName || 'Booked' : 'Free'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Selected Seat Detail Inspector */}
+      {inspectedSeatCode && (
+        <div className="p-5 bg-white border border-[#111827] rounded-2xl">
+          {inspectedBooking ? (
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-1 min-w-0">
+                <p className="text-xs text-[#6B7280] tabular-nums">
+                  Seat{' '}
+                  <span className="font-mono font-semibold text-[#111827]">
+                    {inspectedSeatCode}
+                  </span>
+                  <span aria-hidden="true"> · </span>
+                  Pass{' '}
+                  <span className="font-mono font-semibold text-[#111827]">
+                    {inspectedBooking.passCode}
+                  </span>
+                  <span aria-hidden="true"> · </span>
+                  {BOOKING_STATUS_LABEL[inspectedBooking.bookingStatus]}
+                </p>
+                <h3 className="text-base font-semibold text-[#111827]">
+                  {inspectedBooking.gamerName}{' '}
+                  <span className="font-normal text-xs text-[#6B7280] tabular-nums">
+                    ({inspectedBooking.gamerPhone})
+                  </span>
+                </h3>
+                <p className="text-xs text-[#374151] font-mono tabular-nums">
+                  Seats: {inspectedBooking.seatAssigned} ·{' '}
+                  {inspectedBooking.timeSlot} ({inspectedBooking.durationHours}h)
+                </p>
+                {inspectedBooking.snacks.length > 0 && (
+                  <p className="text-xs text-[#6B7280]">
+                    Snacks:{' '}
+                    {inspectedBooking.snacks
+                      .map((s) => `${s.quantity}× ${s.name}`)
+                      .join(', ')}
+                    {inspectedBooking.loyaltyRewardSnackName
+                      ? ` · 1 Free (${inspectedBooking.loyaltyRewardSnackName} · Loyalty)`
+                      : ''}
+                  </p>
+                )}
+                {inspectedBooking.paymentMode === 'pay_at_cafe' &&
+                  (inspectedBooking.balanceDueAtCafe ?? 0) > 0 && (
+                    <p className="text-xs font-mono text-[#111827] tabular-nums pt-0.5">
+                      Pay at Cafe ·{' '}
+                      {inspectedBooking.cafeBalanceSettled
+                        ? `₹${inspectedBooking.balanceDueAtCafe} Collected at Counter`
+                        : `₹${inspectedBooking.balanceDueAtCafe} Due at Counter`}
+                    </p>
+                  )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0 pt-3 lg:pt-0 border-t lg:border-t-0 border-[#E5E7EB]">
+                {inspectedBooking.paymentMode === 'pay_at_cafe' &&
+                  (inspectedBooking.balanceDueAtCafe ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleCafeBalanceSettled(
+                          inspectedBooking.id,
+                          !inspectedBooking.cafeBalanceSettled
+                        )
+                      }
+                      className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer tabular-nums ${
+                        inspectedBooking.cafeBalanceSettled
+                          ? 'bg-white text-[#111827] border-[#111827]'
+                          : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
+                      }`}
+                    >
+                      {inspectedBooking.cafeBalanceSettled
+                        ? 'Counter Paid ✓'
+                        : `Mark ₹${inspectedBooking.balanceDueAtCafe} Paid`}
+                    </button>
+                  )}
+
+                {(
+                  [
+                    { id: 'confirmed', label: 'Confirmed' },
+                    { id: 'checked-in', label: 'Check In' },
+                    { id: 'completed', label: 'Complete' },
+                    { id: 'cancelled', label: 'Cancel' },
+                  ] as const
+                ).map((st) => {
+                  const active = inspectedBooking.bookingStatus === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateBookingStatus(inspectedBooking.id, st.id)
+                      }
+                      className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#111827] text-white border-[#111827]'
+                          : 'bg-white text-[#374151] border-[#E5E7EB] hover:border-[#111827]'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold text-[#111827] font-mono">
+                  {inspectedSeatCode} — Available
+                </p>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  {inspectedStationMeta?.label || 'Station'} · Open for{' '}
+                  {selectedDate} at {selectedTimeSlot}
+                </p>
+              </div>
+              {inspectedStationMeta && (
+                <p className="font-mono text-sm font-semibold text-[#111827] tabular-nums">
+                  ₹{inspectedStationMeta.pricePerHour}/hr
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

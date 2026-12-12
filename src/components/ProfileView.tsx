@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react';
 import { Camera, Check, ImagePlus, LogOut, Trash2, Upload } from 'lucide-react';
 import type { Cafe, UserSession } from '../types/wasdo';
 import { readUploadedImage } from '../lib/imageUpload';
+import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
+import { LoyaltyCardList } from './LoyaltyCard';
 
 interface ProfileViewProps {
   user: UserSession;
   ownerCafes: Cafe[];
+  loyaltyCards?: CafeLoyaltyCardEntry[];
   onSaveProfile: (
     updates: Partial<Pick<UserSession, 'name' | 'phone' | 'bio' | 'avatarUrl'>>
   ) => Promise<void>;
@@ -23,6 +26,7 @@ function getInitials(name: string): string {
 export function ProfileView({
   user,
   ownerCafes,
+  loyaltyCards,
   onSaveProfile,
   onUpdateCafe,
   onLogout,
@@ -192,6 +196,10 @@ export function ProfileView({
         <p role="alert" className="text-xs font-medium text-[#B91C1C]">
           {uploadError}
         </p>
+      )}
+
+      {user.role === 'gamer' && loyaltyCards && (
+        <LoyaltyCardList cards={loyaltyCards} />
       )}
 
       {/* Personal Profile Card */}

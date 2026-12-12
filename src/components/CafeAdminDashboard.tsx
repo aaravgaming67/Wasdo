@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Building2,
   Camera,
   Check,
   ExternalLink,
   Image as ImageIcon,
   Plus,
+  Smartphone,
   Trash2,
   UtensilsCrossed,
 } from 'lucide-react';
@@ -12,12 +14,21 @@ import type {
   Booking,
   BookingStatus,
   Cafe,
+  CafePayoutDetails,
+  CafePayoutMethod,
   OwnerSession,
   SnackCategory,
   SnackItem,
   SnackOrderStatus,
 } from '../types/wasdo';
 import { readUploadedImage } from '../lib/imageUpload';
+import {
+  isValidIfsc,
+  isValidUpiOrMobile,
+  maskBankAccount,
+  WASDO_BOOKING_FEE_INR,
+} from '../lib/payments';
+import { AdminSeatMapView } from './AdminSeatMapView';
 
 interface CafeAdminDashboardProps {
   owner: OwnerSession;
@@ -27,11 +38,12 @@ interface CafeAdminDashboardProps {
   onOpenProfileEditor: () => void;
   onUpdateBookingStatus: (bookingId: string, status: BookingStatus) => Promise<void>;
   onUpdateSnackStatus: (bookingId: string, status: SnackOrderStatus) => Promise<void>;
+  onToggleCafeBalanceSettled: (bookingId: string, settled: boolean) => Promise<void>;
   onUpdateCafe: (cafe: Cafe) => Promise<void>;
   onPreviewCafeInFeed: (cafe: Cafe) => void;
 }
 
-type AdminSection = 'bookings' | 'snacks' | 'menu';
+type AdminSection = 'seats' | 'bookings' | 'snacks' | 'menu' | 'payouts';
 
 const BOOKING_STATUS_LABEL: Record<BookingStatus, string> = {
   confirmed: 'Confirmed',
@@ -55,13 +67,14 @@ export function CafeAdminDashboard({
   onOpenProfileEditor,
   onUpdateBookingStatus,
   onUpdateSnackStatus,
+  onToggleCafeBalanceSettled,
   onUpdateCafe,
   onPreviewCafeInFeed,
 }: CafeAdminDashboardProps) {
   const [selectedCafeId, setSelectedCafeId] = useState<string>(
     ownerCafes[0]?.id || ''
   );
-  const [activeSection, setActiveSection] = useState<AdminSection>('bookings');
+  const [activeSection, setActiveSection] = useState<AdminSection>('seats');
 
   // Inline price drafts for existing snacks
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
@@ -77,12 +90,24 @@ export function CafeAdminDashboard({
   const [addingSnack, setAddingSnack] = useState(false);
   const [menuError, setMenuError] = useState('');
 
+  // Payout editor state
+  const [payoutMethod, setPayoutMethod] = useState<CafePayoutMethod>('upi');
+  const [payoutHolder, setPayoutHolder] = useState('');
+  const [payoutUpi, setPayoutUpi] = useState('');
+  const [payoutBankAcct, setPayoutBankAcct] = useState('');
+  const [payoutIfsc, setPayoutIfsc] = useState('');
+  const [payoutBankName, setPayoutBankName] = useState('');
+  const [payoutRzpAcc, setPayoutRzpAcc] = useState('');
+  const [payoutError, setPayoutError] = useState('');
+  const [savingPayout, setSavingPayout] = useState(false);
+  const [payoutSaved, setPayoutSaved] = useState(false);
+
   const activeCafe = useMemo(
     () => ownerCafes.find((c) => c.id === selectedCafeId) || ownerCafes[0],
     [ownerCafes, selectedCafeId]
   );
 
-  // Sync price drafts when cafe or snacks change
+  // Sync price drafts & payout details when cafe changes
   useEffect(() => {
     if (!activeCafe) return;
     const next: Record<string, string> = {};
@@ -90,7 +115,18 @@ export function CafeAdminDashboard({
       next[s.id] = String(s.price);
     }
     setPriceDrafts(next);
-  }, [activeCafe?.id, activeCafe?.snacks]);
+
+    const p = activeCafe.payoutDetails;
+    setPayoutMethod(p?.payoutMethod || 'upi');
+    setPayoutHolder(p?.accountHolderName || owner.name || '');
+    setPayoutUpi(p?.upiId || '');
+    setPayoutBankAcct(p?.bankAccountNumber || '');
+    setPayoutIfsc(p?.ifscCode || '');
+    setPayoutBankName(p?.bankName || '');
+    setPayoutRzpAcc(p?.razorpayAccountId || '');
+    setPayoutError('');
+    setPayoutSaved(false);
+  }, [activeCafe?.id, activeCafe?.snacks, activeCafe?.payoutDetails, owner.name]);
 
   const cafeBookings = useMemo(() => {
     if (!activeCafe) return [];
@@ -105,13 +141,21 @@ export function CafeAdminDashboard({
     [cafeBookings]
   );
 
-  const totalRevenue = useMemo(
-    () =>
-      cafeBookings
-        .filter((b) => b.bookingStatus !== 'cancelled')
-        .reduce((sum, b) => sum + b.totalAmount, 0),
-    [cafeBookings]
-  );
+  const { collectedRevenue, pendingCounterRevenue } = useMemo(() => {
+    let collected = 0;
+    let pending = 0;
+    for (const b of cafeBookings) {
+      if (b.bookingStatus === 'cancelled') continue;
+      const cafeShare =
+        b.cafePayoutAmount ?? b.stationSubtotal + b.snacksSubtotal;
+      if (b.paymentMode === 'pay_at_cafe' && !b.cafeBalanceSettled) {
+        pending += b.balanceDueAtCafe ?? cafeShare;
+      } else {
+        collected += cafeShare;
+      }
+    }
+    return { collectedRevenue: collected, pendingCounterRevenue: pending };
+  }, [cafeBookings]);
 
   const pendingSnackCount = useMemo(
     () =>
@@ -243,6 +287,67 @@ export function CafeAdminDashboard({
     await onUpdateCafe(updatedCafe);
   };
 
+  const handleSavePayoutDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPayoutError('');
+    if (!payoutHolder.trim()) {
+      setPayoutError('Enter the account holder or business name.');
+      return;
+    }
+    if (payoutMethod === 'upi') {
+      if (!isValidUpiOrMobile(payoutUpi)) {
+        setPayoutError(
+          'Enter a valid UPI ID (e.g. cafe@okaxis) or 10-digit UPI mobile number.'
+        );
+        return;
+      }
+    } else {
+      const digits = payoutBankAcct.replace(/\D/g, '');
+      if (digits.length < 9 || digits.length > 18) {
+        setPayoutError('Enter a valid bank account number (9 to 18 digits).');
+        return;
+      }
+      if (!isValidIfsc(payoutIfsc)) {
+        setPayoutError('Enter a valid 11-character IFSC code.');
+        return;
+      }
+    }
+    if (
+      payoutRzpAcc.trim() &&
+      !/^acc_[A-Za-z0-9]{10,24}$/.test(payoutRzpAcc.trim())
+    ) {
+      setPayoutError('Razorpay Linked Account ID must start with acc_.');
+      return;
+    }
+
+    setSavingPayout(true);
+    try {
+      const nextPayout: CafePayoutDetails = {
+        payoutMethod,
+        accountHolderName: payoutHolder.trim(),
+        upiId: payoutMethod === 'upi' ? payoutUpi.trim() : undefined,
+        bankAccountNumber:
+          payoutMethod === 'bank' ? payoutBankAcct.replace(/\D/g, '') : undefined,
+        ifscCode:
+          payoutMethod === 'bank' ? payoutIfsc.trim().toUpperCase() : undefined,
+        bankName:
+          payoutMethod === 'bank' && payoutBankName.trim()
+            ? payoutBankName.trim()
+            : undefined,
+        razorpayAccountId: payoutRzpAcc.trim() || undefined,
+      };
+      await onUpdateCafe({ ...activeCafe, payoutDetails: nextPayout });
+      setPayoutSaved(true);
+      window.setTimeout(() => setPayoutSaved(false), 2500);
+    } catch (err: unknown) {
+      setPayoutError(
+        err instanceof Error ? err.message : 'Could not save payout details.'
+      );
+    } finally {
+      setSavingPayout(false);
+    }
+  };
+
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-28 md:pb-16 space-y-6">
       {/* Top Owner Header */}
@@ -325,10 +430,15 @@ export function CafeAdminDashboard({
           </p>
         </div>
         <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl">
-          <p className="text-xs text-[#6B7280]">Gross Revenue</p>
+          <p className="text-xs text-[#6B7280]">Cafe Revenue Collected</p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-[#111827] tabular-nums">
-            ₹{totalRevenue.toLocaleString('en-IN')}
+            ₹{collectedRevenue.toLocaleString('en-IN')}
           </p>
+          {pendingCounterRevenue > 0 && (
+            <p className="mt-0.5 text-[11px] font-mono text-[#6B7280] tabular-nums">
+              + ₹{pendingCounterRevenue.toLocaleString('en-IN')} due at counter
+            </p>
+          )}
         </div>
         <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl">
           <p className="text-xs text-[#6B7280]">Active Snack Orders</p>
@@ -350,12 +460,14 @@ export function CafeAdminDashboard({
         <div className="inline-flex items-center p-1 bg-[#F8F9FA] border border-[#E5E7EB] rounded-xl">
           {(
             [
-              { id: 'bookings', label: `Station Bookings (${cafeBookings.length})` },
+              { id: 'seats', label: 'Live Seat Map' },
+              { id: 'bookings', label: `Bookings (${cafeBookings.length})` },
               { id: 'snacks', label: `Snack Orders (${snackBookings.length})` },
               {
                 id: 'menu',
-                label: `Manage Snacks & Menu (${activeCafe.snacks.length})`,
+                label: `Snacks & Menu (${activeCafe.snacks.length})`,
               },
+              { id: 'payouts', label: 'Payouts (UPI / Bank)' },
             ] as const
           ).map((tab) => (
             <button
@@ -373,6 +485,16 @@ export function CafeAdminDashboard({
           ))}
         </div>
       </div>
+
+      {/* SECTION 0: Live Seat Map (Booked vs Available per Date & Time Slot) */}
+      {activeSection === 'seats' && (
+        <AdminSeatMapView
+          cafe={activeCafe}
+          cafeBookings={cafeBookings}
+          onUpdateBookingStatus={onUpdateBookingStatus}
+          onToggleCafeBalanceSettled={onToggleCafeBalanceSettled}
+        />
+      )}
 
       {/* SECTION 1: Station Bookings */}
       {activeSection === 'bookings' && (
@@ -438,14 +560,51 @@ export function CafeAdminDashboard({
                       {booking.snacks
                         .map((s) => `${s.quantity}× ${s.name}`)
                         .join(', ')}
+                      {booking.loyaltyRewardSnackName
+                        ? ` · 1 Free (${booking.loyaltyRewardSnackName} · Loyalty)`
+                        : ''}
                     </p>
                   )}
+
+                  {booking.paymentMode === 'pay_at_cafe' &&
+                    (booking.balanceDueAtCafe ?? 0) > 0 && (
+                      <p className="text-xs text-[#374151] font-mono tabular-nums pt-0.5">
+                        Pay at Cafe · ₹{booking.amountPaidNow ?? 5} Wasdo fee paid ·{' '}
+                        <span className="font-semibold text-[#111827]">
+                          {booking.cafeBalanceSettled
+                            ? `₹${booking.balanceDueAtCafe} Collected at Counter`
+                            : `₹${booking.balanceDueAtCafe} Due at Counter`}
+                        </span>
+                      </p>
+                    )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 lg:justify-end shrink-0 pt-3 lg:pt-0 border-t lg:border-t-0 border-[#E5E7EB]">
                   <span className="font-mono text-base font-bold text-[#111827] tabular-nums mr-2">
-                    ₹{booking.totalAmount}
+                    ₹{booking.cafePayoutAmount ?? booking.totalAmount}
                   </span>
+
+                  {booking.paymentMode === 'pay_at_cafe' &&
+                    (booking.balanceDueAtCafe ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleCafeBalanceSettled(
+                            booking.id,
+                            !booking.cafeBalanceSettled
+                          )
+                        }
+                        className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer tabular-nums ${
+                          booking.cafeBalanceSettled
+                            ? 'bg-white text-[#111827] border-[#111827]'
+                            : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
+                        }`}
+                      >
+                        {booking.cafeBalanceSettled
+                          ? 'Counter Paid ✓'
+                          : `Mark ₹${booking.balanceDueAtCafe} Paid`}
+                      </button>
+                    )}
 
                   {(
                     [
@@ -523,6 +682,12 @@ export function CafeAdminDashboard({
                       </li>
                     ))}
                   </ul>
+                  {booking.loyaltyRewardSnackName && (
+                    <p className="text-xs font-medium text-[#111827]">
+                      {activeCafe.name} Loyalty Reward: 1 ×{' '}
+                      {booking.loyaltyRewardSnackName} (Free)
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-3 lg:pt-0 border-t lg:border-t-0 border-[#E5E7EB]">
@@ -891,6 +1056,168 @@ export function CafeAdminDashboard({
             </dl>
           </section>
         </div>
+      )}
+
+      {/* SECTION 4: Cafe Payouts (UPI / Bank Account) */}
+      {activeSection === 'payouts' && (
+        <form
+          onSubmit={handleSavePayoutDetails}
+          className="max-w-2xl p-5 sm:p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-5"
+        >
+          <div className="pb-4 border-b border-[#E5E7EB]">
+            <h2 className="text-base font-semibold text-[#111827]">
+              Cafe Payout Account (UPI or Bank)
+            </h2>
+            <p className="text-xs text-[#6B7280] mt-0.5">
+              Gamers pay your station &amp; snack total directly to this account.
+              Wasdo collects a separate ₹{WASDO_BOOKING_FEE_INR} booking fee.
+            </p>
+            {activeCafe.payoutDetails && (
+              <p className="mt-2 text-xs text-[#111827] font-mono">
+                Active destination:{' '}
+                {activeCafe.payoutDetails.payoutMethod === 'upi'
+                  ? `UPI ${activeCafe.payoutDetails.upiId}`
+                  : `Bank ${maskBankAccount(
+                      activeCafe.payoutDetails.bankAccountNumber
+                    )} · ${activeCafe.payoutDetails.ifscCode}`}
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setPayoutMethod('upi');
+                setPayoutError('');
+              }}
+              className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                payoutMethod === 'upi'
+                  ? 'bg-[#111827] text-white border-[#111827]'
+                  : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+              }`}
+            >
+              <Smartphone className="w-4 h-4" />
+              <span>Cafe UPI</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPayoutMethod('bank');
+                setPayoutError('');
+              }}
+              className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                payoutMethod === 'bank'
+                  ? 'bg-[#111827] text-white border-[#111827]'
+                  : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+              }`}
+            >
+              <Building2 className="w-4 h-4" />
+              <span>Bank Account</span>
+            </button>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#374151] mb-1">
+              Account Holder / Cafe Legal Name *
+            </label>
+            <input
+              type="text"
+              value={payoutHolder}
+              onChange={(e) => setPayoutHolder(e.target.value)}
+              className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+            />
+          </div>
+
+          {payoutMethod === 'upi' ? (
+            <div>
+              <label className="block text-xs font-medium text-[#374151] mb-1">
+                Cafe UPI ID or 10-Digit UPI Mobile Number *
+              </label>
+              <input
+                type="text"
+                value={payoutUpi}
+                onChange={(e) => setPayoutUpi(e.target.value)}
+                placeholder="e.g. yourcafe@okaxis or 9876543210"
+                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#374151] mb-1">
+                  Bank Account Number *
+                </label>
+                <input
+                  type="text"
+                  value={payoutBankAcct}
+                  onChange={(e) => setPayoutBankAcct(e.target.value)}
+                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#374151] mb-1">
+                  IFSC Code *
+                </label>
+                <input
+                  type="text"
+                  value={payoutIfsc}
+                  onChange={(e) => setPayoutIfsc(e.target.value.toUpperCase())}
+                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] uppercase"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-[#374151] mb-1">
+                  Bank Name (optional)
+                </label>
+                <input
+                  type="text"
+                  value={payoutBankName}
+                  onChange={(e) => setPayoutBankName(e.target.value)}
+                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-[#374151] mb-1">
+              Razorpay Route Linked Account ID (optional)
+            </label>
+            <input
+              type="text"
+              value={payoutRzpAcc}
+              onChange={(e) => setPayoutRzpAcc(e.target.value)}
+              placeholder="acc_... (enables automatic split transfers when Razorpay is active)"
+              className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-xs sm:text-sm text-[#111827] focus:border-[#111827]"
+            />
+          </div>
+
+          {payoutError && (
+            <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+              {payoutError}
+            </p>
+          )}
+
+          <div className="flex items-center justify-between pt-2">
+            <span className="text-xs font-medium text-[#111827]">
+              {payoutSaved && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Check className="w-4 h-4" />
+                  Published!
+                </span>
+              )}
+            </span>
+            <button
+              type="submit"
+              disabled={savingPayout}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] cursor-pointer disabled:opacity-60"
+            >
+              {savingPayout ? 'Saving...' : 'Save Payout Details'}
+            </button>
+          </div>
+        </form>
       )}
     </div>
   );

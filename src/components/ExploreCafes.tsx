@@ -2,9 +2,12 @@ import { useMemo, useState } from 'react';
 import { ArrowRight, Search, SlidersHorizontal, X } from 'lucide-react';
 import type { Cafe } from '../types/wasdo';
 import { CafeImage } from './CafeImage';
+import { LoyaltyCardList } from './LoyaltyCard';
+import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
 
 interface ExploreCafesProps {
   cafes: Cafe[];
+  loyaltyCards?: CafeLoyaltyCardEntry[];
   onSelectCafe: (cafe: Cafe) => void;
   onListCafeClick: () => void;
 }
@@ -14,6 +17,7 @@ type ConsoleFilter = 'all' | 'consoles' | 'pc-only';
 
 export function ExploreCafes({
   cafes,
+  loyaltyCards,
   onSelectCafe,
   onListCafeClick,
 }: ExploreCafesProps) {
@@ -96,6 +100,20 @@ export function ExploreCafes({
             booking passes across the Wasdo gaming cafe network.
           </p>
         </div>
+
+        {/* Per-Cafe Loyalty Cards for Gamers */}
+        {loyaltyCards && (
+          <div className="mt-6">
+            <LoyaltyCardList
+              cards={loyaltyCards}
+              compact
+              onSelectCafeId={(cafeId) => {
+                const match = cafes.find((c) => c.id === cafeId);
+                if (match) onSelectCafe(match);
+              }}
+            />
+          </div>
+        )}
 
         {/* Search & Filter Row */}
         <div className="mt-6 flex flex-col gap-3">
@@ -232,14 +250,32 @@ export function ExploreCafes({
       </div>
 
       {/* Cafe Grid */}
-      {filteredCafes.length === 0 ? (
+      {cafes.length === 0 ? (
+        <div className="bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl p-10 text-center">
+          <h2 className="text-base font-semibold text-[#111827]">
+            No gaming cafes listed yet
+          </h2>
+          <p className="mt-1.5 text-sm text-[#6B7280] max-w-md mx-auto">
+            Your Wasdo network is starting fresh. Register a Cafe Owner account
+            to publish your first gaming cafe live here.
+          </p>
+          <div className="mt-5 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={onListCafeClick}
+              className="px-5 py-2.5 min-h-[44px] rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] cursor-pointer"
+            >
+              Register a Gaming Cafe
+            </button>
+          </div>
+        </div>
+      ) : filteredCafes.length === 0 ? (
         <div className="bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl p-10 text-center">
           <h2 className="text-base font-semibold text-[#111827]">
             No cafes match these filters
           </h2>
           <p className="mt-1.5 text-sm text-[#6B7280] max-w-md mx-auto">
-            Try clearing your hardware or city filters, or register your own
-            gaming cafe on Wasdo.
+            Try clearing your hardware or city filters to view all listed venues.
           </p>
           <div className="mt-5 flex items-center justify-center gap-3">
             <button
@@ -248,13 +284,6 @@ export function ExploreCafes({
               className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] cursor-pointer"
             >
               Show all cafes
-            </button>
-            <button
-              type="button"
-              onClick={onListCafeClick}
-              className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#E5E7EB] bg-white text-[#111827] text-sm font-medium hover:border-[#111827] cursor-pointer"
-            >
-              List a cafe
             </button>
           </div>
         </div>

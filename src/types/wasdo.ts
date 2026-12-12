@@ -42,6 +42,19 @@ export interface SnackItem {
   inStock?: boolean;
 }
 
+export type CafePayoutMethod = 'upi' | 'bank';
+
+export interface CafePayoutDetails {
+  payoutMethod: CafePayoutMethod;
+  accountHolderName: string;
+  upiId?: string;
+  bankAccountNumber?: string;
+  ifscCode?: string;
+  bankName?: string;
+  /** Optional Razorpay Route Linked Account ID (acc_...) for automated split transfers */
+  razorpayAccountId?: string;
+}
+
 export interface Cafe {
   id: string;
   name: string;
@@ -55,6 +68,7 @@ export interface Cafe {
   hasConsoles: boolean;
   consoles: ConsoleOption[];
   snacks: SnackItem[];
+  payoutDetails: CafePayoutDetails;
   imageUrl?: string;
   galleryImages?: string[];
   ownerId: string;
@@ -71,7 +85,7 @@ export interface CartSnackItem {
 
 export type BookingStatus = 'confirmed' | 'checked-in' | 'completed' | 'cancelled';
 export type SnackOrderStatus = 'none' | 'pending' | 'preparing' | 'delivered';
-export type PaymentMethodType = 'upi' | 'card' | 'wallet';
+export type PaymentMethodType = 'upi' | 'card' | 'wallet' | 'razorpay';
 
 export interface Booking {
   id: string;
@@ -94,8 +108,26 @@ export interface Booking {
   stationSubtotal: number;
   snacks: CartSnackItem[];
   snacksSubtotal: number;
+  /** Wasdo Loyalty Card: free snack redeemed after every 5 visits across all cafes */
+  loyaltyRewardSnackId?: string;
+  loyaltyRewardSnackName?: string;
+  loyaltyDiscountAmount?: number;
+  /** ₹5 Wasdo platform convenience/booking fee sent to 8248014569@ptyes */
+  platformFee: number;
+  /** Subtotal payable to the gaming cafe (stationSubtotal + snacksSubtotal) */
+  cafePayoutAmount: number;
+  /** Total booking value (cafePayoutAmount + platformFee) */
   totalAmount: number;
+  /** Amount collected online right now (totalAmount for Pay Now, ₹5 for Pay at Cafe) */
+  amountPaidNow: number;
+  /** Remaining amount to be collected at the cafe counter (0 for Pay Now, cafePayoutAmount for Pay at Cafe) */
+  balanceDueAtCafe: number;
+  /** True once cafe admin marks counter balance as collected */
+  cafeBalanceSettled?: boolean;
   paymentId: string;
+  platformFeeUtr?: string;
+  cafePaymentUtr?: string;
+  paymentMode: 'razorpay_split' | 'direct_upi' | 'pay_at_cafe';
   paymentMethod: PaymentMethodType;
   paymentDetail: string;
   bookingStatus: BookingStatus;

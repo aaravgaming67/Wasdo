@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Gamepad2,
+  Gift,
   Minus,
   Monitor,
   Plus,
@@ -15,6 +16,9 @@ import type {
   UserSession,
 } from '../types/wasdo';
 import { CafeImage } from './CafeImage';
+import { WASDO_BOOKING_FEE_INR } from '../lib/payments';
+import { getCafeLoyaltySummary, LOYALTY_VISITS_PER_REWARD } from '../lib/loyalty';
+import { LoyaltyCard } from './LoyaltyCard';
 
 export interface PendingBookingDraft {
   cafe: Cafe;
@@ -31,7 +35,13 @@ export interface PendingBookingDraft {
   snacks: CartSnackItem[];
   stationSubtotal: number;
   snacksSubtotal: number;
+  loyaltyRewardSnackId?: string;
+  loyaltyRewardSnackName?: string;
+  loyaltyDiscountAmount?: number;
+  cafePayoutAmount: number;
+  platformFee: number;
   totalAmount: number;
+  initialPayOption?: 'pay_now' | 'pay_at_cafe';
 }
 
 interface FloorStation {
@@ -95,23 +105,6 @@ function getConsolePrefix(name: string): string {
   return letters.slice(0, 3) || 'CON';
 }
 
-/** Deterministic seed occupancy so the floor map showcases booked vs available seats realistically */
-function isBaselineBooked(
-  cafeId: string,
-  date: string,
-  slot: string,
-  seatCode: string
-): boolean {
-  const key = `${cafeId}|${date}|${slot}|${seatCode}`;
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) {
-    hash = (hash * 31 + key.charCodeAt(i)) % 997;
-  }
-  const peakSlot =
-    slot === '06:00 PM' || slot === '07:00 PM' || slot === '08:00 PM';
-  return hash % (peakSlot ? 4 : 6) === 0;
-}
-
 export function CafeDetailBooking({
   cafe,
   bookings,
@@ -130,9 +123,15 @@ export function CafeDetailBooking({
   const [selectedSeatCodes, setSelectedSeatCodes] = useState<string[]>([]);
 
   const [snackQuantities, setSnackQuantities] = useState<Record<string, number>>({});
+  const [claimedLoyaltySnackId, setClaimedLoyaltySnackId] = useState<string | null>(null);
   const [gamerName, setGamerName] = useState<string>(currentUser.name || '');
   const [gamerPhone, setGamerPhone] = useState<string>(currentUser.phone || '');
   const [formError, setFormError] = useState<string>('');
+
+  const loyalty = useMemo(
+    () => getCafeLoyaltySummary(bookings, currentUser.uid, cafe.id),
+    [bookings, currentUser.uid, cafe.id]
+  );
 
   const allPhotos = useMemo(() => {
     const list: string[] = [];
@@ -191,7 +190,7 @@ export function CafeDetailBooking({
     return map;
   }, [pcStations, consoleGroups]);
 
-  // Combine real booked seats + realistic baseline occupancy for current date & slot
+  // Only seats with real active bookings for this cafe, date, and slot are marked occupied
   const occupiedSeats = useMemo(() => {
     const set = new Set<string>();
 
@@ -212,13 +211,8 @@ export function CafeDetailBooking({
       }
     }
 
-    for (const code of stationLookup.keys()) {
-      if (isBaselineBooked(cafe.id, selectedDate, selectedTimeSlot, code)) {
-        set.add(code);
-      }
-    }
     return set;
-  }, [bookings, cafe.id, selectedDate, selectedTimeSlot, stationLookup]);
+  }, [bookings, cafe.id, selectedDate, selectedTimeSlot]);
 
   const handleDateChange = (iso: string) => {
     setSelectedDate(iso);
@@ -263,11 +257,27 @@ export function CafeDetailBooking({
       }));
   }, [cafe.snacks, snackQuantities]);
 
-  const snacksSubtotal = cartSnacks.reduce(
+  const claimedLoyaltySnack = useMemo(() => {
+    if (!claimedLoyaltySnackId || loyalty.availableRewards <= 0) return null;
+    return (
+      cafe.snacks.find(
+        (s) => s.id === claimedLoyaltySnackId && s.inStock !== false
+      ) || null
+    );
+  }, [cafe.snacks, claimedLoyaltySnackId, loyalty.availableRewards]);
+
+  const rawSnacksSubtotal = cartSnacks.reduce(
     (sum, item) => sum + item.price * item.quantity,
     0
   );
-  const totalAmount = stationSubtotal + snacksSubtotal;
+  const loyaltyDiscountAmount =
+    claimedLoyaltySnack && (snackQuantities[claimedLoyaltySnack.id] || 0) > 0
+      ? claimedLoyaltySnack.price
+      : 0;
+  const snacksSubtotal = Math.max(0, rawSnacksSubtotal - loyaltyDiscountAmount);
+  const cafePayoutAmount = stationSubtotal + snacksSubtotal;
+  const platformFee = WASDO_BOOKING_FEE_INR;
+  const totalAmount = cafePayoutAmount + platformFee;
 
   const updateSnackQty = (snackId: string, delta: number) => {
     setSnackQuantities((prev) => {
@@ -275,9 +285,33 @@ export function CafeDetailBooking({
       const copy = { ...prev };
       if (next === 0) {
         delete copy[snackId];
+        if (claimedLoyaltySnackId === snackId) {
+          setClaimedLoyaltySnackId(null);
+        }
       } else {
         copy[snackId] = next;
       }
+      return copy;
+    });
+  };
+
+  const handleToggleLoyaltySnack = (snackId: string) => {
+    if (loyalty.availableRewards <= 0) return;
+    if (claimedLoyaltySnackId === snackId) {
+      setClaimedLoyaltySnackId(null);
+      updateSnackQty(snackId, -1);
+      return;
+    }
+    const prevClaimed = claimedLoyaltySnackId;
+    setClaimedLoyaltySnackId(snackId);
+    setSnackQuantities((prev) => {
+      const copy = { ...prev };
+      if (prevClaimed && copy[prevClaimed]) {
+        const decremented = copy[prevClaimed] - 1;
+        if (decremented <= 0) delete copy[prevClaimed];
+        else copy[prevClaimed] = decremented;
+      }
+      copy[snackId] = Math.max(1, copy[snackId] || 0);
       return copy;
     });
   };
@@ -302,7 +336,7 @@ export function CafeDetailBooking({
     };
   };
 
-  const handleCheckout = () => {
+  const handleCheckout = (initialPayOption: 'pay_now' | 'pay_at_cafe' = 'pay_now') => {
     if (selectedStations.length === 0) {
       setStep('seats');
       return;
@@ -335,7 +369,20 @@ export function CafeDetailBooking({
       snacks: cartSnacks,
       stationSubtotal,
       snacksSubtotal,
+      loyaltyRewardSnackId:
+        loyaltyDiscountAmount > 0 && claimedLoyaltySnack
+          ? claimedLoyaltySnack.id
+          : undefined,
+      loyaltyRewardSnackName:
+        loyaltyDiscountAmount > 0 && claimedLoyaltySnack
+          ? claimedLoyaltySnack.name
+          : undefined,
+      loyaltyDiscountAmount:
+        loyaltyDiscountAmount > 0 ? loyaltyDiscountAmount : undefined,
+      cafePayoutAmount,
+      platformFee,
       totalAmount,
+      initialPayOption,
     });
   };
 
@@ -488,6 +535,8 @@ export function CafeDetailBooking({
       {/* STAGE 1: BookMyShow-Style Date, Slot & Visual Floor-Map Seat Selector */}
       {step === 'seats' && (
         <div className="mt-7 space-y-8">
+          <LoyaltyCard summary={loyalty} cafeName={cafe.name} compact />
+
           {/* Date, Time Slot & Duration Controls */}
           <section className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
@@ -796,6 +845,44 @@ export function CafeDetailBooking({
               </p>
             </div>
 
+            {/* Per-Cafe Loyalty Card Banner */}
+            <div
+              className={`p-4 rounded-2xl border flex items-start gap-3 ${
+                loyalty.availableRewards > 0
+                  ? 'bg-[#111827] text-white border-[#111827]'
+                  : 'bg-[#F8F9FA] text-[#111827] border-[#E5E7EB]'
+              }`}
+            >
+              <Gift className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="min-w-0 text-xs">
+                {loyalty.availableRewards > 0 ? (
+                  <>
+                    <p className="font-semibold">
+                      {cafe.name} Loyalty Reward — {loyalty.availableRewards}{' '}
+                      Free {loyalty.availableRewards === 1 ? 'Snack' : 'Snacks'}{' '}
+                      Unlocked
+                    </p>
+                    <p className="text-[#D1D5DB] mt-0.5">
+                      Tap <strong>Claim Free</strong> on any snack of your
+                      choice below to get 1 free on this visit at {cafe.name}.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-semibold">
+                      {cafe.name} Loyalty Card · {loyalty.stampsOnCard}/
+                      {LOYALTY_VISITS_PER_REWARD} visits
+                    </p>
+                    <p className="text-[#6B7280] mt-0.5">
+                      {loyalty.visitsToNext === 1
+                        ? `This booking completes your 5th visit at ${cafe.name} and unlocks a free snack of your choice on your next visit here.`
+                        : `This booking adds stamp #${loyalty.stampsOnCard + 1} at ${cafe.name}. Every 5 visits at ${cafe.name} unlocks 1 free snack here.`}
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
             {cafe.snacks.length === 0 ? (
               <div className="p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl text-sm text-[#6B7280]">
                 This cafe does not currently list an online snack menu. You can
@@ -806,11 +893,13 @@ export function CafeDetailBooking({
                 {cafe.snacks.map((snack) => {
                   const inStock = snack.inStock !== false;
                   const qty = inStock ? snackQuantities[snack.id] || 0 : 0;
+                  const isFreeClaimed =
+                    claimedLoyaltySnack?.id === snack.id && qty > 0;
 
                   return (
                     <div
                       key={snack.id}
-                      className={`p-4 flex items-center justify-between gap-4 ${
+                      className={`p-4 flex items-center justify-between gap-3 ${
                         !inStock ? 'opacity-55' : ''
                       }`}
                     >
@@ -842,7 +931,16 @@ export function CafeDetailBooking({
                             </p>
                           )}
                           <p className="mt-1 font-mono text-xs font-semibold text-[#111827] tabular-nums">
-                            ₹{snack.price}
+                            {isFreeClaimed ? (
+                              <>
+                                <span className="line-through text-[#9CA3AF] mr-1.5">
+                                  ₹{snack.price}
+                                </span>
+                                <span>1 Free (Loyalty)</span>
+                              </>
+                            ) : (
+                              <>₹{snack.price}</>
+                            )}
                             {!inStock && (
                               <span className="font-sans font-normal text-[#6B7280]">
                                 {' '}
@@ -857,35 +955,53 @@ export function CafeDetailBooking({
                         <span className="text-xs font-medium text-[#6B7280] shrink-0">
                           Unavailable
                         </span>
-                      ) : qty === 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => updateSnackQty(snack.id, 1)}
-                          className="min-h-[40px] px-4 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors shrink-0 cursor-pointer"
-                        >
-                          Add
-                        </button>
                       ) : (
                         <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => updateSnackQty(snack.id, -1)}
-                            aria-label={`Remove one ${snack.name}`}
-                            className="w-9 h-9 rounded-lg border border-[#E5E7EB] bg-white flex items-center justify-center text-[#111827] cursor-pointer"
-                          >
-                            <Minus className="w-3.5 h-3.5" />
-                          </button>
-                          <span className="font-mono text-sm font-semibold w-5 text-center tabular-nums">
-                            {qty}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateSnackQty(snack.id, 1)}
-                            aria-label={`Add one ${snack.name}`}
-                            className="w-9 h-9 rounded-lg border border-[#111827] bg-[#111827] text-white flex items-center justify-center cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
+                          {loyalty.availableRewards > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleLoyaltySnack(snack.id)}
+                              className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                isFreeClaimed
+                                  ? 'bg-[#111827] text-white border-[#111827]'
+                                  : 'bg-white text-[#111827] border-[#111827] hover:bg-[#111827] hover:text-white'
+                              }`}
+                            >
+                              {isFreeClaimed ? 'Free Claimed ✓' : 'Claim Free'}
+                            </button>
+                          )}
+
+                          {qty === 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => updateSnackQty(snack.id, 1)}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors shrink-0 cursor-pointer"
+                            >
+                              Add
+                            </button>
+                          ) : (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => updateSnackQty(snack.id, -1)}
+                                aria-label={`Remove one ${snack.name}`}
+                                className="w-9 h-9 rounded-lg border border-[#E5E7EB] bg-white flex items-center justify-center text-[#111827] cursor-pointer"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="font-mono text-sm font-semibold w-5 text-center tabular-nums">
+                                {qty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => updateSnackQty(snack.id, 1)}
+                                aria-label={`Add one ${snack.name}`}
+                                className="w-9 h-9 rounded-lg border border-[#111827] bg-[#111827] text-white flex items-center justify-center cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -989,8 +1105,37 @@ export function CafeDetailBooking({
                         </span>
                       </div>
                     ))}
+                    {loyaltyDiscountAmount > 0 && claimedLoyaltySnack && (
+                      <div className="flex items-center justify-between gap-3 text-xs sm:text-sm font-medium text-[#111827]">
+                        <span className="truncate">
+                          Loyalty Free Snack ({claimedLoyaltySnack.name})
+                        </span>
+                        <span className="font-mono tabular-nums shrink-0">
+                          −₹{loyaltyDiscountAmount}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
+
+                <div className="pt-2.5 border-t border-[#E5E7EB] space-y-1.5 text-xs sm:text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[#4B5563]">
+                      Payable to {cafe.name}
+                    </span>
+                    <span className="font-mono text-[#111827] tabular-nums">
+                      ₹{cafePayoutAmount}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[#4B5563]">
+                      Wasdo Online Booking Fee
+                    </span>
+                    <span className="font-mono text-[#111827] tabular-nums">
+                      ₹{platformFee}
+                    </span>
+                  </div>
+                </div>
 
                 <div className="pt-3 border-t border-[#E5E7EB] flex items-baseline justify-between">
                   <span className="font-semibold text-[#111827]">Total Payable</span>
@@ -1006,16 +1151,26 @@ export function CafeDetailBooking({
                 </p>
               )}
 
-              <button
-                type="button"
-                onClick={handleCheckout}
-                className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer tabular-nums"
-              >
-                Pay ₹{totalAmount} with Razorpay
-              </button>
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleCheckout('pay_now')}
+                  className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer tabular-nums"
+                >
+                  Pay Full Now · ₹{totalAmount}
+                </button>
 
-              <p className="text-[11px] text-[#6B7280] text-center">
-                Supports UPI, Cards &amp; Wallets · Instant Wasdo seat pass
+                <button
+                  type="button"
+                  onClick={() => handleCheckout('pay_at_cafe')}
+                  className="w-full h-12 rounded-xl border border-[#111827] bg-white text-[#111827] text-sm font-semibold hover:bg-[#F8F9FA] active:scale-[0.99] transition-all cursor-pointer tabular-nums"
+                >
+                  Pay at Gaming Cafe (₹{platformFee} Booking Fee Now)
+                </button>
+              </div>
+
+              <p className="text-[11px] text-[#6B7280] text-center tabular-nums">
+                Pay ₹{totalAmount} online now, or lock seats with ₹{platformFee} and pay ₹{cafePayoutAmount} at the cafe
               </p>
             </div>
           </aside>

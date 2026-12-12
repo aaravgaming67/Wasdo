@@ -12,7 +12,6 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import { auth, db } from '../lib/firebase';
-import { SAMPLE_BOOKINGS, SAMPLE_CAFES } from '../data/sampleCafes';
 import type {
   Booking,
   BookingStatus,
@@ -22,11 +21,38 @@ import type {
   UserSession,
 } from '../types/wasdo';
 
-const CAFES_KEY = 'wasdo_cafes_v1';
-const BOOKINGS_KEY = 'wasdo_bookings_v1';
-const USER_SESSION_KEY = 'wasdo_user_session_v2';
-const LOCAL_USERS_KEY = 'wasdo_local_users_v2';
-const PROFILES_MAP_KEY = 'wasdo_profiles_v2';
+const CAFES_KEY = 'wasdo_v3_cafes';
+const BOOKINGS_KEY = 'wasdo_v3_bookings';
+const USER_SESSION_KEY = 'wasdo_v3_user_session';
+const LOCAL_USERS_KEY = 'wasdo_v3_local_users';
+const PROFILES_MAP_KEY = 'wasdo_v3_profiles';
+const FRESH_RESET_MARKER = 'wasdo_v3_fresh_initialized';
+
+const LEGACY_KEYS = [
+  'wasdo_cafes_v1',
+  'wasdo_bookings_v1',
+  'wasdo_owner_session_v1',
+  'wasdo_local_owners_v1',
+  'wasdo_user_session_v2',
+  'wasdo_local_users_v2',
+  'wasdo_profiles_v2',
+];
+
+function ensureFreshStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!localStorage.getItem(FRESH_RESET_MARKER)) {
+      for (const key of LEGACY_KEYS) {
+        localStorage.removeItem(key);
+      }
+      localStorage.setItem(FRESH_RESET_MARKER, '1');
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+ensureFreshStorage();
 
 interface LocalUserRecord {
   uid: string;
@@ -56,22 +82,6 @@ export interface RegisterDetails {
   bio?: string;
   avatarUrl?: string;
 }
-
-export const DEMO_GAMER_CREDENTIALS = {
-  email: 'gamer@wasdo.in',
-  password: 'wasdo123',
-  name: 'Aarav Kudva',
-  phone: '+91 98450 11223',
-  bio: 'Valorant & Counter-Strike 2 regular. Prefers 240Hz+ stations.',
-};
-
-export const DEMO_OWNER_CREDENTIALS = {
-  email: 'owner@kuroarena.in',
-  password: 'wasdo123',
-  name: 'Siddharth Nair',
-  phone: '+91 98450 88990',
-  bio: 'Founder of Kuro Arena & Frame Zero PC Club, Bengaluru.',
-};
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -105,7 +115,6 @@ function writeLocal<T>(key: string, value: T): boolean {
     localStorage.setItem(key, JSON.stringify(value));
     return true;
   } catch {
-    // Gracefully handle QuotaExceededError so UI state updates never fail.
     return false;
   }
 }
@@ -132,14 +141,12 @@ function saveProfileOverride(email: string, profile: StoredProfile): void {
   writeLocal(PROFILES_MAP_KEY, map);
 }
 
-/** Strips undefined properties before writing to Firestore (Firestore rejects undefined). */
 function stripUndefined<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj)) as T;
 }
 
 export async function loadCafes(): Promise<Cafe[]> {
-  const localCafes = readLocal<Cafe[]>(CAFES_KEY, SAMPLE_CAFES);
-  let merged = mergeById(localCafes, SAMPLE_CAFES);
+  let merged = readLocal<Cafe[]>(CAFES_KEY, []);
 
   try {
     const snapshot = await withTimeout(getDocs(collection(db, 'cafes')), 1800);
@@ -148,7 +155,7 @@ export async function loadCafes(): Promise<Cafe[]> {
       merged = mergeById(remoteCafes, merged);
     }
   } catch {
-    // Firestore unavailable or timed out; local state keeps testing instant.
+    // Firestore unavailable or rules not yet configured; local state used.
   }
 
   merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -157,21 +164,16 @@ export async function loadCafes(): Promise<Cafe[]> {
 }
 
 export async function saveCafe(cafe: Cafe): Promise<Cafe> {
-  const existing = readLocal<Cafe[]>(CAFES_KEY, SAMPLE_CAFES);
+  const existing = readLocal<Cafe[]>(CAFES_KEY, []);
   const updated = [cafe, ...existing.filter((c) => c.id !== cafe.id)];
   writeLocal(CAFES_KEY, updated);
 
-  // Sync to Firestore in the background so publishing NEVER stalls the UI
-  void setDoc(doc(db, 'cafes', cafe.id), stripUndefined(cafe)).catch(() => {
-    // Persisted locally; syncs when Firestore rules allow writes.
-  });
-
+  void setDoc(doc(db, 'cafes', cafe.id), stripUndefined(cafe)).catch(() => {});
   return cafe;
 }
 
 export async function loadBookings(): Promise<Booking[]> {
-  const localBookings = readLocal<Booking[]>(BOOKINGS_KEY, SAMPLE_BOOKINGS);
-  let merged = mergeById(localBookings, SAMPLE_BOOKINGS);
+  let merged = readLocal<Booking[]>(BOOKINGS_KEY, []);
 
   try {
     const snapshot = await withTimeout(getDocs(collection(db, 'bookings')), 1800);
@@ -180,7 +182,7 @@ export async function loadBookings(): Promise<Booking[]> {
       merged = mergeById(remoteBookings, merged);
     }
   } catch {
-    // Local fallback ensures immediate testing.
+    // Local fallback when Firestore rules are not configured.
   }
 
   merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -189,14 +191,11 @@ export async function loadBookings(): Promise<Booking[]> {
 }
 
 export async function createBooking(booking: Booking): Promise<Booking> {
-  const existing = readLocal<Booking[]>(BOOKINGS_KEY, SAMPLE_BOOKINGS);
+  const existing = readLocal<Booking[]>(BOOKINGS_KEY, []);
   const updated = [booking, ...existing.filter((b) => b.id !== booking.id)];
   writeLocal(BOOKINGS_KEY, updated);
 
-  void setDoc(doc(db, 'bookings', booking.id), stripUndefined(booking)).catch(() => {
-    // Persisted locally for instant pass access.
-  });
-
+  void setDoc(doc(db, 'bookings', booking.id), stripUndefined(booking)).catch(() => {});
   return booking;
 }
 
@@ -204,7 +203,7 @@ export async function updateBookingStatus(
   bookingId: string,
   bookingStatus: BookingStatus
 ): Promise<void> {
-  const existing = readLocal<Booking[]>(BOOKINGS_KEY, SAMPLE_BOOKINGS);
+  const existing = readLocal<Booking[]>(BOOKINGS_KEY, []);
   const updated = existing.map((b) =>
     b.id === bookingId ? { ...b, bookingStatus } : b
   );
@@ -217,13 +216,28 @@ export async function updateSnackStatus(
   bookingId: string,
   snackStatus: SnackOrderStatus
 ): Promise<void> {
-  const existing = readLocal<Booking[]>(BOOKINGS_KEY, SAMPLE_BOOKINGS);
+  const existing = readLocal<Booking[]>(BOOKINGS_KEY, []);
   const updated = existing.map((b) =>
     b.id === bookingId ? { ...b, snackStatus } : b
   );
   writeLocal(BOOKINGS_KEY, updated);
 
   void updateDoc(doc(db, 'bookings', bookingId), { snackStatus }).catch(() => {});
+}
+
+export async function updateCafeBalanceSettled(
+  bookingId: string,
+  cafeBalanceSettled: boolean
+): Promise<void> {
+  const existing = readLocal<Booking[]>(BOOKINGS_KEY, []);
+  const updated = existing.map((b) =>
+    b.id === bookingId ? { ...b, cafeBalanceSettled } : b
+  );
+  writeLocal(BOOKINGS_KEY, updated);
+
+  void updateDoc(doc(db, 'bookings', bookingId), { cafeBalanceSettled }).catch(
+    () => {}
+  );
 }
 
 export function getSavedUserSession(): UserSession | null {
@@ -274,7 +288,6 @@ export async function updateUserProfile(
   writeLocal(LOCAL_USERS_KEY, nextLocalUsers);
   saveUserSession(updated);
 
-  // Sync Firebase Auth displayName & Firestore profile asynchronously so UI never hangs
   if (auth.currentUser && updates.name) {
     void updateProfile(auth.currentUser, { displayName: updates.name }).catch(() => {});
   }
@@ -399,44 +412,6 @@ export async function signInUserAccount(
   const cleanEmail = email.trim().toLowerCase();
   const savedProfile = getProfileOverride(cleanEmail);
 
-  // Built-in Demo Owner account
-  if (
-    cleanEmail === DEMO_OWNER_CREDENTIALS.email &&
-    password === DEMO_OWNER_CREDENTIALS.password
-  ) {
-    const session: UserSession = {
-      uid: 'demo-owner-kuro',
-      email: DEMO_OWNER_CREDENTIALS.email,
-      name: savedProfile.name || DEMO_OWNER_CREDENTIALS.name,
-      role,
-      phone: savedProfile.phone ?? DEMO_OWNER_CREDENTIALS.phone,
-      bio: savedProfile.bio ?? DEMO_OWNER_CREDENTIALS.bio,
-      avatarUrl: savedProfile.avatarUrl,
-      isFirebaseAuth: false,
-    };
-    saveUserSession(session);
-    return session;
-  }
-
-  // Built-in Demo Gamer account
-  if (
-    cleanEmail === DEMO_GAMER_CREDENTIALS.email &&
-    password === DEMO_GAMER_CREDENTIALS.password
-  ) {
-    const session: UserSession = {
-      uid: 'demo-gamer-aarav',
-      email: DEMO_GAMER_CREDENTIALS.email,
-      name: savedProfile.name || DEMO_GAMER_CREDENTIALS.name,
-      role,
-      phone: savedProfile.phone ?? DEMO_GAMER_CREDENTIALS.phone,
-      bio: savedProfile.bio ?? DEMO_GAMER_CREDENTIALS.bio,
-      avatarUrl: savedProfile.avatarUrl,
-      isFirebaseAuth: false,
-    };
-    saveUserSession(session);
-    return session;
-  }
-
   try {
     const credential = await withTimeout(
       signInWithEmailAndPassword(auth, cleanEmail, password),
@@ -480,13 +455,9 @@ export async function signInUserAccount(
       code === 'auth/wrong-password' ||
       code === 'auth/user-not-found'
     ) {
-      throw new Error(
-        'Invalid email or password. Use a quick-fill demo account below or create a new account.'
-      );
+      throw new Error('Invalid email or password. Please check your credentials or Sign Up.');
     }
-    throw new Error(
-      'Could not sign in with those credentials. Try a quick-fill demo account or Sign Up.'
-    );
+    throw new Error('Account not found or invalid password. Please Sign Up to create an account.');
   }
 }
 

@@ -1,0 +1,162 @@
+export const WASDO_BOOKING_FEE_INR = 5;
+export const WASDO_UPI_NUMBER = '8248014569';
+export const WASDO_UPI_ID = '8248014569@ptyes';
+
+export interface PaymentGatewayConfig {
+  razorpayEnabled: boolean;
+  keyId: string | null;
+  bookingFeeInr: number;
+  wasdoUpiNumber: string;
+  wasdoUpiId: string;
+}
+
+export interface CreatedRazorpayOrder {
+  orderId: string;
+  amountPaise: number;
+  currency: string;
+  cafeAmountInr: number;
+  bookingFeeInr: number;
+  totalInr: number;
+  routeSplitApplied: boolean;
+  keyId: string;
+}
+
+const UPI_VPA_REGEX = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}$/;
+const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
+const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
+export function isValidUpiOrMobile(input: string): boolean {
+  const cleaned = input.trim();
+  const digitsOnly = cleaned.replace(/\D/g, '');
+  if (UPI_VPA_REGEX.test(cleaned)) return true;
+  if (INDIAN_MOBILE_REGEX.test(digitsOnly) && digitsOnly.length === 10) return true;
+  return false;
+}
+
+export function isValidIfsc(input: string): boolean {
+  return IFSC_REGEX.test(input.trim().toUpperCase());
+}
+
+/** Converts a 10-digit mobile number to NPCI mobile-number UPI VPA, or keeps valid VPA as-is */
+export function normalizeUpiVpa(input: string): string {
+  const cleaned = input.trim();
+  if (UPI_VPA_REGEX.test(cleaned)) return cleaned;
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.length === 10) return `${digits}@upi`;
+  return cleaned;
+}
+
+export function maskBankAccount(accountNumber?: string): string {
+  if (!accountNumber) return 'Linked Bank Account';
+  const clean = accountNumber.replace(/\s+/g, '');
+  if (clean.length <= 4) return clean;
+  return `•••• ${clean.slice(-4)}`;
+}
+
+/**
+ * Builds a spec-compliant NPCI UPI intent URI (upi://pay?...) using URLSearchParams.
+ * Only allows validated UPI targets and positive INR amounts.
+ */
+export function buildUpiDeepLink(params: {
+  upiTarget: string;
+  payeeName: string;
+  amountInr: number;
+  note: string;
+}): string {
+  const vpa = normalizeUpiVpa(params.upiTarget);
+  const safeAmount = Math.max(1, Number(params.amountInr)).toFixed(2);
+  const query = new URLSearchParams({
+    pa: vpa,
+    pn: params.payeeName.trim().slice(0, 50),
+    am: safeAmount,
+    cu: 'INR',
+    tn: params.note.trim().slice(0, 60),
+  });
+  return `upi://pay?${query.toString()}`;
+}
+
+export async function fetchPaymentConfig(): Promise<PaymentGatewayConfig> {
+  try {
+    const res = await fetch('/api/payments/config');
+    if (res.ok) {
+      return (await res.json()) as PaymentGatewayConfig;
+    }
+  } catch {
+    // Fallback if preview hasn't restarted server yet
+  }
+  return {
+    razorpayEnabled: false,
+    keyId: null,
+    bookingFeeInr: WASDO_BOOKING_FEE_INR,
+    wasdoUpiNumber: WASDO_UPI_NUMBER,
+    wasdoUpiId: WASDO_UPI_ID,
+  };
+}
+
+export async function createRazorpayOrder(payload: {
+  cafeAmountInr: number;
+  cafeId: string;
+  cafeName: string;
+  seats: string;
+  paymentOption?: 'pay_now' | 'pay_at_cafe';
+  cafeRazorpayAccountId?: string;
+}): Promise<CreatedRazorpayOrder> {
+  const res = await fetch('/api/payments/create-order', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as CreatedRazorpayOrder & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not initiate Razorpay order.');
+  }
+  return data;
+}
+
+export async function verifyRazorpayPayment(payload: {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}): Promise<{ verified: boolean; paymentId: string }> {
+  const res = await fetch('/api/payments/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as {
+    verified?: boolean;
+    paymentId?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.verified || !data.paymentId) {
+    throw new Error(data.error || 'Payment signature verification failed.');
+  }
+  return { verified: true, paymentId: data.paymentId };
+}
+
+export function loadRazorpayCheckoutScript(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined') {
+      resolve(false);
+      return;
+    }
+    if ((window as unknown as { Razorpay?: unknown }).Razorpay) {
+      resolve(true);
+      return;
+    }
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(true), { once: true });
+      existing.addEventListener('error', () => resolve(false), { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}

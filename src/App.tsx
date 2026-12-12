@@ -4,7 +4,6 @@ import type {
   Booking,
   BookingStatus,
   Cafe,
-  PaymentMethodType,
   SnackOrderStatus,
   UserSession,
 } from './types/wasdo';
@@ -16,6 +15,7 @@ import {
   saveCafe,
   signOutUserAccount,
   updateBookingStatus,
+  updateCafeBalanceSettled,
   updateSnackStatus,
   updateUserProfile,
 } from './services/wasdoStore';
@@ -26,13 +26,17 @@ import {
   CafeDetailBooking,
   type PendingBookingDraft,
 } from './components/CafeDetailBooking';
-import { RazorpayModal } from './components/RazorpayModal';
+import {
+  RazorpayModal,
+  type CompletedPaymentResult,
+} from './components/RazorpayModal';
 import { BookingPassModal } from './components/BookingPassModal';
 import { MyPassesView } from './components/MyPassesView';
 import { ProfileView } from './components/ProfileView';
 import { CafeOnboardingWizard } from './components/CafeOnboardingWizard';
 import { CafeAdminDashboard } from './components/CafeAdminDashboard';
 import { Toast } from './components/Toast';
+import { getAllCafeLoyaltyCards } from './lib/loyalty';
 
 function generatePassCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
@@ -100,6 +104,16 @@ export default function App() {
     );
   }, [cafes, currentUser]);
 
+  const gamerBookings = useMemo(() => {
+    if (!currentUser) return [];
+    return bookings.filter((b) => b.gamerId === currentUser.uid);
+  }, [bookings, currentUser]);
+
+  const gamerLoyaltyCards = useMemo(
+    () => getAllCafeLoyaltyCards(bookings, cafes, currentUser?.uid),
+    [bookings, cafes, currentUser?.uid]
+  );
+
   const selectedCafe = selectedCafeId
     ? cafes.find((c) => c.id === selectedCafeId) || null
     : null;
@@ -165,11 +179,7 @@ export default function App() {
     showToast('Published! Profile updated.');
   };
 
-  const handlePaymentSuccess = async (payment: {
-    paymentId: string;
-    paymentMethod: PaymentMethodType;
-    paymentDetail: string;
-  }) => {
+  const handlePaymentSuccess = async (payment: CompletedPaymentResult) => {
     if (!pendingDraft || !currentUser) return;
 
     const newBooking: Booking = {
@@ -193,8 +203,19 @@ export default function App() {
       stationSubtotal: pendingDraft.stationSubtotal,
       snacks: pendingDraft.snacks,
       snacksSubtotal: pendingDraft.snacksSubtotal,
+      loyaltyRewardSnackId: pendingDraft.loyaltyRewardSnackId,
+      loyaltyRewardSnackName: pendingDraft.loyaltyRewardSnackName,
+      loyaltyDiscountAmount: pendingDraft.loyaltyDiscountAmount,
+      platformFee: pendingDraft.platformFee,
+      cafePayoutAmount: pendingDraft.cafePayoutAmount,
       totalAmount: pendingDraft.totalAmount,
+      amountPaidNow: payment.amountPaidNow,
+      balanceDueAtCafe: payment.balanceDueAtCafe,
+      cafeBalanceSettled: payment.balanceDueAtCafe === 0,
       paymentId: payment.paymentId,
+      paymentMode: payment.paymentMode,
+      cafePaymentUtr: payment.cafePaymentUtr,
+      platformFeeUtr: payment.platformFeeUtr,
       paymentMethod: payment.paymentMethod,
       paymentDetail: payment.paymentDetail,
       bookingStatus: 'confirmed',
@@ -248,6 +269,23 @@ export default function App() {
     await updateSnackStatus(bookingId, status);
   };
 
+  const handleToggleCafeBalanceSettled = async (
+    bookingId: string,
+    settled: boolean
+  ) => {
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.id === bookingId ? { ...b, cafeBalanceSettled: settled } : b
+      )
+    );
+    await updateCafeBalanceSettled(bookingId, settled);
+    showToast(
+      settled
+        ? 'Counter balance marked as paid.'
+        : 'Counter balance marked as due.'
+    );
+  };
+
   // Mandatory first-page Sign In / Sign Up Auth Gate
   if (!currentUser) {
     return (
@@ -272,7 +310,7 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         onLogout={handleLogout}
-        passesCount={bookings.length}
+        passesCount={gamerBookings.length}
         isOnboardingLocked={isOnboardingLocked}
       />
 
@@ -309,6 +347,7 @@ export default function App() {
             onOpenProfileEditor={() => handleSelectTab('profile')}
             onUpdateBookingStatus={handleUpdateBookingStatus}
             onUpdateSnackStatus={handleUpdateSnackStatus}
+            onToggleCafeBalanceSettled={handleToggleCafeBalanceSettled}
             onUpdateCafe={handleCafeUpdated}
             onPreviewCafeInFeed={(cafe) => {
               setSelectedCafeId(cafe.id);
@@ -320,13 +359,19 @@ export default function App() {
           <ProfileView
             user={currentUser}
             ownerCafes={ownerCafes}
+            loyaltyCards={
+              currentUser.role === 'gamer' ? gamerLoyaltyCards : undefined
+            }
             onSaveProfile={handleSaveProfile}
             onUpdateCafe={handleCafeUpdated}
             onLogout={handleLogout}
           />
         ) : activeTab === 'passes' ? (
           <MyPassesView
-            bookings={bookings}
+            bookings={gamerBookings}
+            loyaltyCards={
+              currentUser.role === 'gamer' ? gamerLoyaltyCards : undefined
+            }
             onOpenPass={(booking) => setActivePassModal(booking)}
             onExploreCafes={() => handleSelectTab('explore')}
           />
@@ -341,6 +386,9 @@ export default function App() {
         ) : (
           <ExploreCafes
             cafes={cafes}
+            loyaltyCards={
+              currentUser.role === 'gamer' ? gamerLoyaltyCards : undefined
+            }
             onSelectCafe={(cafe) => {
               setSelectedCafeId(cafe.id);
               window.scrollTo({ top: 0, behavior: 'smooth' });

@@ -186,26 +186,107 @@ export function BookingPassModal({
                   </span>
                 </div>
               ))}
+              {booking.loyaltyRewardSnackName &&
+                (booking.loyaltyDiscountAmount ?? 0) > 0 && (
+                  <div className="flex items-center justify-between text-xs sm:text-sm font-medium text-[#111827] pt-1">
+                    <span>
+                      Loyalty Free Snack ({booking.loyaltyRewardSnackName})
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      −₹{booking.loyaltyDiscountAmount}
+                    </span>
+                  </div>
+                )}
             </div>
           )}
 
           {/* Payment Receipt */}
-          <div className="pt-4 border-t border-[#E5E7EB] space-y-1.5 text-xs">
-            <div className="flex items-center justify-between text-[#6B7280]">
-              <span>Payment ID</span>
-              <span className="font-mono text-[#111827]">{booking.paymentId}</span>
-            </div>
-            <div className="flex items-center justify-between text-[#6B7280]">
-              <span>Paid via</span>
-              <span className="text-[#111827]">{booking.paymentDetail}</span>
-            </div>
-            <div className="pt-2 flex items-baseline justify-between text-sm">
-              <span className="font-semibold text-[#111827]">Total Paid</span>
-              <span className="font-mono text-lg font-bold text-[#111827] tabular-nums">
-                ₹{booking.totalAmount}
-              </span>
-            </div>
-          </div>
+          {(() => {
+            const cafeShare =
+              booking.cafePayoutAmount ??
+              booking.stationSubtotal + booking.snacksSubtotal;
+            const fee = booking.platformFee ?? 5;
+            const isPayAtCafe =
+              booking.paymentMode === 'pay_at_cafe' &&
+              (booking.balanceDueAtCafe ?? cafeShare) > 0;
+            const paidNow =
+              booking.amountPaidNow ?? (isPayAtCafe ? fee : booking.totalAmount);
+            const dueAtCafe =
+              booking.balanceDueAtCafe ?? (isPayAtCafe ? cafeShare : 0);
+
+            return (
+              <div className="pt-4 border-t border-[#E5E7EB] space-y-1.5 text-xs">
+                <div className="flex items-center justify-between text-[#6B7280]">
+                  <span>
+                    {isPayAtCafe
+                      ? `Stations & Snacks (${booking.cafeName})`
+                      : `Paid to ${booking.cafeName}`}
+                  </span>
+                  <span className="font-mono text-[#111827] tabular-nums">
+                    ₹{cafeShare}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[#6B7280]">
+                  <span>Wasdo Booking Fee (8248014569@ptyes)</span>
+                  <span className="font-mono text-[#111827] tabular-nums">
+                    ₹{fee}
+                  </span>
+                </div>
+                {isPayAtCafe && (
+                  <div className="flex items-center justify-between text-[#6B7280]">
+                    <span>Paid Online Now</span>
+                    <span className="font-mono font-semibold text-[#111827] tabular-nums">
+                      ₹{paidNow}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between text-[#6B7280]">
+                  <span>Payment Ref</span>
+                  <span className="font-mono text-[#111827]">
+                    {booking.paymentId}
+                  </span>
+                </div>
+                {booking.platformFeeUtr && (
+                  <div className="flex items-center justify-between text-[#6B7280]">
+                    <span>Wasdo ₹{fee} Fee UTR</span>
+                    <span className="font-mono text-[#111827]">
+                      {booking.platformFeeUtr}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between text-[#6B7280]">
+                  <span>Payment Mode</span>
+                  <span className="text-[#111827] text-right">
+                    {booking.paymentDetail}
+                  </span>
+                </div>
+
+                {isPayAtCafe ? (
+                  <div className="pt-2 flex items-baseline justify-between text-sm">
+                    <span className="font-semibold text-[#111827]">
+                      {booking.cafeBalanceSettled
+                        ? 'Cafe Counter Balance'
+                        : 'Due at Cafe Counter'}
+                    </span>
+                    <span className="font-mono text-lg font-bold text-[#111827] tabular-nums">
+                      {booking.cafeBalanceSettled
+                        ? `Settled (₹${dueAtCafe})`
+                        : `₹${dueAtCafe}`}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="pt-2 flex items-baseline justify-between text-sm">
+                    <span className="font-semibold text-[#111827]">
+                      Total Paid
+                    </span>
+                    <span className="font-mono text-lg font-bold text-[#111827] tabular-nums">
+                      ₹{booking.totalAmount}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Footer Actions */}

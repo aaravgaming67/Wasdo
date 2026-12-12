@@ -1,13 +1,30 @@
 import { useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Plus, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Check,
+  Plus,
+  Smartphone,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import type {
   Cafe,
+  CafePayoutDetails,
+  CafePayoutMethod,
   ConsoleOption,
   OwnerSession,
   SnackCategory,
   SnackItem,
 } from '../types/wasdo';
 import { readUploadedImage } from '../lib/imageUpload';
+import {
+  isValidIfsc,
+  isValidUpiOrMobile,
+  maskBankAccount,
+  WASDO_BOOKING_FEE_INR,
+} from '../lib/payments';
 
 interface CafeOnboardingWizardProps {
   owner: OwnerSession;
@@ -30,10 +47,11 @@ interface SnackDraft {
 }
 
 const STEPS = [
-  'Cafe Basics',
+  'Basics',
   'PC Specs',
   'Consoles',
-  'Snack Menu',
+  'Payouts',
+  'Snacks',
 ];
 
 const QUICK_CONSOLES = [
@@ -60,20 +78,6 @@ export function CafeOnboardingWizard({
   const [hourlyPcPrice, setHourlyPcPrice] = useState('140');
   const [coverImageUrl, setCoverImageUrl] = useState('');
 
-  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError('');
-    try {
-      const dataUrl = await readUploadedImage(file, 800, 0.7);
-      setCoverImageUrl(dataUrl);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to upload image.');
-    } finally {
-      e.target.value = '';
-    }
-  };
-
   // Step 2: PC Specs
   const [gpu, setGpu] = useState('');
   const [cpu, setCpu] = useState('');
@@ -88,15 +92,42 @@ export function CafeOnboardingWizard({
     { id: 'con-draft-1', name: '', pricePerHour: '', count: '2' },
   ]);
 
-  // Step 4: Optional Snacks
+  // Step 4: Mandatory Cafe Payout Details (UPI or Bank Account)
+  const [payoutMethod, setPayoutMethod] = useState<CafePayoutMethod>('upi');
+  const [accountHolderName, setAccountHolderName] = useState(owner.name || '');
+  const [cafeUpiId, setCafeUpiId] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [confirmBankAccount, setConfirmBankAccount] = useState('');
+  const [ifscCode, setIfscCode] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [razorpayAccountId, setRazorpayAccountId] = useState('');
+
+  // Step 5: Optional Snacks
   const [snacks, setSnacks] = useState<SnackDraft[]>([]);
   const [snackName, setSnackName] = useState('');
   const [snackCategory, setSnackCategory] = useState<SnackCategory>('Drink');
   const [snackPrice, setSnackPrice] = useState('');
 
-  const addConsoleRow = (preset?: { name: string; pricePerHour: string; count: string }) => {
+  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    try {
+      const dataUrl = await readUploadedImage(file, 800, 0.7);
+      setCoverImageUrl(dataUrl);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to upload image.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const addConsoleRow = (preset?: {
+    name: string;
+    pricePerHour: string;
+    count: string;
+  }) => {
     setConsoles((prev) => {
-      // Replace first empty row if preset clicked
       if (
         preset &&
         prev.length === 1 &&
@@ -118,7 +149,11 @@ export function CafeOnboardingWizard({
     setError('');
   };
 
-  const updateConsoleRow = (id: string, field: keyof ConsoleDraft, value: string) => {
+  const updateConsoleRow = (
+    id: string,
+    field: keyof ConsoleDraft,
+    value: string
+  ) => {
     setConsoles((prev) =>
       prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
     );
@@ -197,9 +232,7 @@ export function CafeOnboardingWizard({
     }
 
     if (step === 2) {
-      if (optOutConsoles) {
-        return true;
-      }
+      if (optOutConsoles) return true;
       if (consoles.length === 0) {
         setError('Add at least one console, or toggle "No consoles (Opt out)" to skip.');
         return false;
@@ -219,6 +252,44 @@ export function CafeOnboardingWizard({
           setError(`Enter the number of units for ${row.name.trim()}.`);
           return false;
         }
+      }
+      return true;
+    }
+
+    if (step === 3) {
+      if (!accountHolderName.trim()) {
+        setError('Enter the beneficiary or cafe account holder name.');
+        return false;
+      }
+      if (payoutMethod === 'upi') {
+        if (!isValidUpiOrMobile(cafeUpiId)) {
+          setError(
+            'Enter a valid cafe UPI ID (e.g. cafe@okaxis) or 10-digit UPI mobile number.'
+          );
+          return false;
+        }
+      } else {
+        const acctDigits = bankAccountNumber.replace(/\D/g, '');
+        const confirmDigits = confirmBankAccount.replace(/\D/g, '');
+        if (acctDigits.length < 9 || acctDigits.length > 18) {
+          setError('Enter a valid bank account number (9 to 18 digits).');
+          return false;
+        }
+        if (acctDigits !== confirmDigits) {
+          setError('Bank account numbers do not match.');
+          return false;
+        }
+        if (!isValidIfsc(ifscCode)) {
+          setError('Enter a valid 11-character IFSC code (e.g. HDFC0001234).');
+          return false;
+        }
+      }
+      if (
+        razorpayAccountId.trim() &&
+        !/^acc_[A-Za-z0-9]{10,24}$/.test(razorpayAccountId.trim())
+      ) {
+        setError('Razorpay Route Linked Account ID should start with acc_ (or leave blank).');
+        return false;
       }
       return true;
     }
@@ -254,7 +325,25 @@ export function CafeOnboardingWizard({
         name: s.name,
         category: s.category,
         price: Math.round(Number(s.price)),
+        inStock: true,
       }));
+
+      const payoutDetails: CafePayoutDetails = {
+        payoutMethod,
+        accountHolderName: accountHolderName.trim(),
+        upiId: payoutMethod === 'upi' ? cafeUpiId.trim() : undefined,
+        bankAccountNumber:
+          payoutMethod === 'bank'
+            ? bankAccountNumber.replace(/\D/g, '')
+            : undefined,
+        ifscCode:
+          payoutMethod === 'bank' ? ifscCode.trim().toUpperCase() : undefined,
+        bankName:
+          payoutMethod === 'bank' && bankName.trim()
+            ? bankName.trim()
+            : undefined,
+        razorpayAccountId: razorpayAccountId.trim() || undefined,
+      };
 
       const newCafe: Cafe = {
         id: `cafe-${Date.now()}`,
@@ -275,6 +364,7 @@ export function CafeOnboardingWizard({
         hasConsoles: !optOutConsoles && normalizedConsoles.length > 0,
         consoles: normalizedConsoles,
         snacks: normalizedSnacks,
+        payoutDetails,
         imageUrl: coverImageUrl || undefined,
         ownerId: owner.uid,
         ownerEmail: owner.email,
@@ -305,7 +395,8 @@ export function CafeOnboardingWizard({
             Register your gaming cafe
           </h1>
           <p className="mt-1 text-sm text-[#4B5563]">
-            Complete all required steps to publish live on the Wasdo gamer feed.
+            Complete specs and link your cafe UPI or bank details to receive
+            booking payments directly.
           </p>
         </div>
 
@@ -321,7 +412,7 @@ export function CafeOnboardingWizard({
       </div>
 
       {/* Step Progress Indicator */}
-      <div className="mt-6 grid grid-cols-4 gap-2" aria-label="Onboarding progress">
+      <div className="mt-6 grid grid-cols-5 gap-2" aria-label="Onboarding progress">
         {STEPS.map((label, idx) => {
           const isCompleted = idx < step;
           const isCurrent = idx === step;
@@ -612,29 +703,26 @@ export function CafeOnboardingWizard({
                 type="text"
                 value={monitorDetails}
                 onChange={(e) => setMonitorDetails(e.target.value)}
-                placeholder='e.g. 27" QHD OLED or 24.5" Zowie TN'
+                placeholder='e.g. 27" QHD OLED or 24.5" Fast IPS'
                 className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
               />
             </div>
           </div>
         )}
 
-        {/* STEP 3: Consoles with Mandatory Entry OR Opt-Out Toggle */}
+        {/* STEP 3: Consoles with Opt-Out Toggle */}
         {step === 2 && (
           <div className="space-y-5">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-base font-semibold text-[#111827]">
-                  Console stations
-                </h2>
-                <p className="text-xs text-[#6B7280] mt-0.5">
-                  Add your consoles and hourly rates, or opt out if your cafe is
-                  PC-only.
-                </p>
-              </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#111827]">
+                Console stations
+              </h2>
+              <p className="text-xs text-[#6B7280] mt-0.5">
+                Add your consoles and hourly rates, or opt out if your cafe is
+                PC-only.
+              </p>
             </div>
 
-            {/* Opt-Out Toggle */}
             <label className="flex items-center justify-between gap-4 p-4 bg-white border border-[#E5E7EB] rounded-xl cursor-pointer select-none">
               <div>
                 <p className="text-sm font-medium text-[#111827]">
@@ -666,12 +754,11 @@ export function CafeOnboardingWizard({
 
             {optOutConsoles ? (
               <div className="p-4 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#4B5563]">
-                Console section opted out. Gamers browsing {name || 'your cafe'} will
-                only see your PC hardware specs and hourly PC pricing.
+                Console section opted out. Gamers browsing {name || 'your cafe'}{' '}
+                will only see your PC hardware specs and hourly PC pricing.
               </div>
             ) : (
               <div className="space-y-4">
-                {/* Quick Presets */}
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-[#6B7280]">Quick fill:</span>
                   {QUICK_CONSOLES.map((preset) => (
@@ -686,7 +773,6 @@ export function CafeOnboardingWizard({
                   ))}
                 </div>
 
-                {/* Console Rows */}
                 <div className="space-y-3">
                   {consoles.map((row, idx) => (
                     <div
@@ -742,7 +828,7 @@ export function CafeOnboardingWizard({
                         </div>
                         <div className="sm:col-span-3">
                           <label className="block text-xs text-[#6B7280] mb-1">
-                            Bays *
+                            Pods *
                           </label>
                           <input
                             type="number"
@@ -773,8 +859,202 @@ export function CafeOnboardingWizard({
           </div>
         )}
 
-        {/* STEP 4: Optional Snack Menu & Final Review */}
+        {/* STEP 4: Mandatory Cafe Payout Details (UPI or Bank Account) */}
         {step === 3 && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-base font-semibold text-[#111827]">
+                Link cafe UPI or bank account *
+              </h2>
+              <p className="text-xs text-[#6B7280] mt-0.5">
+                100% of your station &amp; snack fees go to your linked account.
+                Gamers pay a separate ₹{WASDO_BOOKING_FEE_INR} Wasdo online
+                booking fee.
+              </p>
+            </div>
+
+            {/* Payout Method Selector */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPayoutMethod('upi');
+                  setError('');
+                }}
+                className={`min-h-[54px] px-4 py-3 rounded-xl border text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                  payoutMethod === 'upi'
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                }`}
+              >
+                <Smartphone className="w-4 h-4 shrink-0" />
+                <div>
+                  <span className="block text-sm font-medium">Cafe UPI</span>
+                  <span
+                    className={`block text-[11px] ${
+                      payoutMethod === 'upi' ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                    }`}
+                  >
+                    Instant QR &amp; UPI app pay
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPayoutMethod('bank');
+                  setError('');
+                }}
+                className={`min-h-[54px] px-4 py-3 rounded-xl border text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
+                  payoutMethod === 'bank'
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                }`}
+              >
+                <Building2 className="w-4 h-4 shrink-0" />
+                <div>
+                  <span className="block text-sm font-medium">Bank Account</span>
+                  <span
+                    className={`block text-[11px] ${
+                      payoutMethod === 'bank' ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                    }`}
+                  >
+                    IMPS / NEFT / Razorpay
+                  </span>
+                </div>
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="onb-holder-name"
+                className="block text-xs font-medium text-[#374151] mb-1"
+              >
+                Account Holder / Business Name *
+              </label>
+              <input
+                id="onb-holder-name"
+                type="text"
+                value={accountHolderName}
+                onChange={(e) => setAccountHolderName(e.target.value)}
+                placeholder="e.g. Pulse Esports Pvt Ltd"
+                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+              />
+            </div>
+
+            {payoutMethod === 'upi' ? (
+              <div>
+                <label
+                  htmlFor="onb-upi-id"
+                  className="block text-xs font-medium text-[#374151] mb-1"
+                >
+                  Cafe UPI ID or 10-Digit UPI Mobile Number *
+                </label>
+                <input
+                  id="onb-upi-id"
+                  type="text"
+                  value={cafeUpiId}
+                  onChange={(e) => setCafeUpiId(e.target.value)}
+                  placeholder="e.g. yourcafe@okhdfcbank or 9876543210"
+                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
+                />
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="onb-bank-acct"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Bank Account Number *
+                    </label>
+                    <input
+                      id="onb-bank-acct"
+                      type="text"
+                      value={bankAccountNumber}
+                      onChange={(e) => setBankAccountNumber(e.target.value)}
+                      placeholder="Account number"
+                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="onb-bank-confirm"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Confirm Account Number *
+                    </label>
+                    <input
+                      id="onb-bank-confirm"
+                      type="text"
+                      value={confirmBankAccount}
+                      onChange={(e) => setConfirmBankAccount(e.target.value)}
+                      placeholder="Re-enter account number"
+                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="onb-ifsc"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      IFSC Code *
+                    </label>
+                    <input
+                      id="onb-ifsc"
+                      type="text"
+                      value={ifscCode}
+                      onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                      placeholder="e.g. HDFC0001234"
+                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="onb-bank-name"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Bank Name (optional)
+                    </label>
+                    <input
+                      id="onb-bank-name"
+                      type="text"
+                      value={bankName}
+                      onChange={(e) => setBankName(e.target.value)}
+                      placeholder="e.g. HDFC Bank"
+                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="onb-rzp-acc"
+                className="block text-xs font-medium text-[#374151] mb-1"
+              >
+                Razorpay Route Linked Account ID (optional)
+              </label>
+              <input
+                id="onb-rzp-acc"
+                type="text"
+                value={razorpayAccountId}
+                onChange={(e) => setRazorpayAccountId(e.target.value)}
+                placeholder="acc_... (for automatic Razorpay split settlements)"
+                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-xs sm:text-sm text-[#111827] focus:border-[#111827]"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* STEP 5: Optional Snack Menu & Final Review */}
+        {step === 4 && (
           <div className="space-y-5">
             <div>
               <h2 className="text-base font-semibold text-[#111827]">
@@ -786,7 +1066,6 @@ export function CafeOnboardingWizard({
               </p>
             </div>
 
-            {/* Add Snack Inline Form */}
             <div className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                 <div className="sm:col-span-5">
@@ -821,7 +1100,7 @@ export function CafeOnboardingWizard({
                   </label>
                   <input
                     type="number"
-                    min={10}
+                    min={1}
                     value={snackPrice}
                     onChange={(e) => setSnackPrice(e.target.value)}
                     placeholder="120"
@@ -840,7 +1119,6 @@ export function CafeOnboardingWizard({
               </div>
             </div>
 
-            {/* Added Snacks List */}
             {snacks.length > 0 && (
               <div className="bg-white border border-[#E5E7EB] rounded-xl divide-y divide-[#E5E7EB]">
                 {snacks.map((s) => (
@@ -871,7 +1149,7 @@ export function CafeOnboardingWizard({
             )}
 
             {/* Quick Live Listing Preview */}
-            <div className="pt-4 border-t border-[#E5E7EB] space-y-2 text-xs">
+            <div className="pt-4 border-t border-[#E5E7EB] space-y-1.5 text-xs">
               <p className="font-semibold text-[#111827]">Ready to publish</p>
               <p className="text-[#4B5563]">
                 <span className="font-medium text-[#111827]">{name}</span> · {area},{' '}
@@ -883,6 +1161,14 @@ export function CafeOnboardingWizard({
                   : `Consoles: ${consoles
                       .map((c) => `${c.name} (₹${c.pricePerHour}/hr)`)
                       .join(', ')}`}
+              </p>
+              <p className="text-[#4B5563]">
+                Payouts:{' '}
+                <span className="font-mono text-[#111827]">
+                  {payoutMethod === 'upi'
+                    ? `UPI ${cafeUpiId}`
+                    : `Bank ${maskBankAccount(bankAccountNumber)} (${ifscCode})`}
+                </span>
               </p>
             </div>
           </div>

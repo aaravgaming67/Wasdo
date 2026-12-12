@@ -1,8 +1,11 @@
 import { ArrowRight, QrCode } from 'lucide-react';
 import type { Booking } from '../types/wasdo';
+import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
+import { LoyaltyCardList } from './LoyaltyCard';
 
 interface MyPassesViewProps {
   bookings: Booking[];
+  loyaltyCards?: CafeLoyaltyCardEntry[];
   onOpenPass: (booking: Booking) => void;
   onExploreCafes: () => void;
 }
@@ -23,6 +26,7 @@ const SNACK_TEXT: Record<Booking['snackStatus'], string> = {
 
 export function MyPassesView({
   bookings,
+  loyaltyCards,
   onOpenPass,
   onExploreCafes,
 }: MyPassesViewProps) {
@@ -46,6 +50,12 @@ export function MyPassesView({
           Book Another Station
         </button>
       </div>
+
+      {loyaltyCards && (
+        <div className="mt-6">
+          <LoyaltyCardList cards={loyaltyCards} />
+        </div>
+      )}
 
       {bookings.length === 0 ? (
         <div className="mt-8 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl p-10 text-center">
@@ -88,6 +98,14 @@ export function MyPassesView({
                     </span>
                     <span aria-hidden="true"> · </span>
                     {STATUS_TEXT[booking.bookingStatus]}
+                    {booking.paymentMode === 'pay_at_cafe' && (
+                      <>
+                        <span aria-hidden="true"> · </span>
+                        {booking.cafeBalanceSettled
+                          ? 'Counter Paid'
+                          : 'Pay at Cafe'}
+                      </>
+                    )}
                     {booking.snackStatus !== 'none' && (
                       <>
                         <span aria-hidden="true"> · </span>
@@ -115,9 +133,19 @@ export function MyPassesView({
                 </div>
 
                 <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-3 sm:pt-0 border-t sm:border-t-0 border-[#E5E7EB] shrink-0">
-                  <span className="font-mono text-base font-bold text-[#111827] tabular-nums">
-                    ₹{booking.totalAmount}
-                  </span>
+                  <div className="sm:text-right">
+                    <span className="font-mono text-base font-bold text-[#111827] tabular-nums">
+                      ₹{booking.totalAmount}
+                    </span>
+                    {booking.paymentMode === 'pay_at_cafe' &&
+                      (booking.balanceDueAtCafe ?? 0) > 0 && (
+                        <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
+                          {booking.cafeBalanceSettled
+                            ? `₹${booking.amountPaidNow ?? 5} fee · Counter paid`
+                            : `₹${booking.amountPaidNow ?? 5} paid · ₹${booking.balanceDueAtCafe} due at cafe`}
+                        </p>
+                      )}
+                  </div>
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111827]">
                     <QrCode className="w-3.5 h-3.5" />
                     <span>Open Pass</span>
