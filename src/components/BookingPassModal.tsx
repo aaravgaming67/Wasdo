@@ -262,6 +262,14 @@ export function BookingPassModal({
                     {booking.paymentId}
                   </span>
                 </div>
+                {booking.cafePaymentUtr && (
+                  <div className="flex items-center justify-between text-[#6B7280]">
+                    <span>Cafe Payment UTR</span>
+                    <span className="font-mono text-[#111827]">
+                      {booking.cafePaymentUtr}
+                    </span>
+                  </div>
+                )}
                 {booking.platformFeeUtr && (
                   <div className="flex items-center justify-between text-[#6B7280]">
                     <span>Wasdo ₹{fee} Fee UTR</span>

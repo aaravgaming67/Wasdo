@@ -42,6 +42,7 @@ export interface PendingBookingDraft {
   cafePayoutAmount: number;
   platformFee: number;
   totalAmount: number;
+  initialPayOption?: 'pay_at_cafe' | 'split_direct';
 }
 
 interface FloorStation {
@@ -292,7 +293,7 @@ export function CafeDetailBooking({
   const snacksSubtotal = Math.max(0, rawSnacksSubtotal - loyaltyDiscountAmount);
   const cafePayoutAmount = stationSubtotal + snacksSubtotal;
   const platformFee = WASDO_BOOKING_FEE_INR;
-  const totalAmount = Math.max(5, cafePayoutAmount);
+  const totalAmount = cafePayoutAmount + platformFee;
 
   const updateSnackQty = (snackId: string, delta: number) => {
     setSnackQuantities((prev) => {
@@ -351,7 +352,9 @@ export function CafeDetailBooking({
     };
   };
 
-  const handleCheckout = () => {
+  const handleCheckout = (
+    initialPayOption: 'pay_at_cafe' | 'split_direct' = 'pay_at_cafe'
+  ) => {
     if (selectedStations.length === 0) {
       setStep('seats');
       return;
@@ -397,6 +400,7 @@ export function CafeDetailBooking({
       cafePayoutAmount,
       platformFee,
       totalAmount,
+      initialPayOption,
     });
   };
 
@@ -1135,7 +1139,7 @@ export function CafeDetailBooking({
                 <div className="pt-2.5 border-t border-[#E5E7EB] space-y-1.5 text-xs sm:text-sm">
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[#4B5563]">
-                      Payable at {cafe.name}
+                      Payable to {cafe.name}
                     </span>
                     <span className="font-mono text-[#111827] tabular-nums">
                       ₹{cafePayoutAmount}
@@ -1143,18 +1147,18 @@ export function CafeDetailBooking({
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[#4B5563]">
-                      Online Prepayment Now
+                      Wasdo Online Booking Fee
                     </span>
                     <span className="font-mono text-[#111827] tabular-nums">
-                      ₹0
+                      ₹{platformFee}
                     </span>
                   </div>
                 </div>
 
                 <div className="pt-3 border-t border-[#E5E7EB] flex items-baseline justify-between">
-                  <span className="font-semibold text-[#111827]">Pay at Cafe Counter</span>
+                  <span className="font-semibold text-[#111827]">Total Booking Value</span>
                   <span className="font-mono text-xl font-bold text-[#111827] tabular-nums">
-                    ₹{cafePayoutAmount}
+                    ₹{totalAmount}
                   </span>
                 </div>
               </div>
@@ -1165,16 +1169,28 @@ export function CafeDetailBooking({
                 </p>
               )}
 
-              <button
-                type="button"
-                onClick={handleCheckout}
-                className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer tabular-nums"
-              >
-                Confirm Booking · Pay ₹{cafePayoutAmount} at Cafe
-              </button>
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleCheckout('pay_at_cafe')}
+                  className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer tabular-nums"
+                >
+                  Pay ₹{platformFee} Booking Fee Now · ₹{cafePayoutAmount} at Cafe
+                </button>
+
+                {(cafe.payoutDetails?.upiId || cafe.payoutDetails?.bankAccountNumber) && (
+                  <button
+                    type="button"
+                    onClick={() => handleCheckout('split_direct')}
+                    className="w-full h-12 rounded-xl border border-[#111827] bg-white text-[#111827] text-sm font-semibold hover:bg-[#F8F9FA] active:scale-[0.99] transition-all cursor-pointer tabular-nums"
+                  >
+                    Pay Cafe &amp; ₹{platformFee} Fee Separately via UPI
+                  </button>
+                )}
+              </div>
 
               <p className="text-[11px] text-[#6B7280] text-center tabular-nums">
-                Lock your stations now and pay ₹{cafePayoutAmount} directly to {cafe.name} at the counter
+                Pay the ₹{platformFee} Wasdo booking fee via UPI link to lock seats, and pay ₹{cafePayoutAmount} directly to {cafe.name}
               </p>
             </div>
           </aside>

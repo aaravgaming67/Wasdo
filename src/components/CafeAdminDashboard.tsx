@@ -570,6 +570,9 @@ export function CafeAdminDashboard({
                     (booking.balanceDueAtCafe ?? 0) > 0 && (
                       <p className="text-xs text-[#374151] font-mono tabular-nums pt-0.5">
                         Pay at Cafe ·{' '}
+                        {booking.platformFeeUtr
+                          ? `₹${booking.amountPaidNow ?? 5} Wasdo fee paid · `
+                          : ''}
                         <span className="font-semibold text-[#111827]">
                           {booking.cafeBalanceSettled
                             ? `₹${booking.balanceDueAtCafe} Collected at Counter`
@@ -1069,9 +1072,9 @@ export function CafeAdminDashboard({
               Cafe Payout Account (UPI or Bank)
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5">
-              Gamers pay your station &amp; snack total directly at your cafe
-              counter or to your cafe UPI/bank account. Wasdo collects ₹
-              {WASDO_BOOKING_FEE_INR} per booking weekly.
+              Gamers pay your station &amp; snack total directly to this account
+              or at your cafe counter. Wasdo collects a separate ₹
+              {WASDO_BOOKING_FEE_INR} online booking fee.
             </p>
             {activeCafe.payoutDetails && (
               <p className="mt-2 text-xs text-[#111827] font-mono">

@@ -70,8 +70,8 @@ export function maskBankAccount(accountNumber?: string): string {
 }
 
 /**
- * Builds a spec-compliant NPCI UPI intent URI (upi://pay?...) using URLSearchParams.
- * Only allows validated UPI targets and positive INR amounts.
+ * Builds a spec-compliant NPCI UPI intent URI (upi://pay?...) with a fixed set amount.
+ * Uses both `am` and `mam` so UPI apps pre-fill and lock the exact payable amount.
  */
 export function buildUpiDeepLink(params: {
   upiTarget: string;
@@ -85,10 +85,11 @@ export function buildUpiDeepLink(params: {
     pa: vpa,
     pn: params.payeeName.trim().slice(0, 50),
     am: safeAmount,
+    mam: safeAmount,
     cu: 'INR',
     tn: params.note.trim().slice(0, 60),
   });
-  return `upi://pay?${query.toString()}`;
+  return `upi://pay?${query.toString().replace(/\+/g, '%20')}`;
 }
 
 export async function fetchPaymentConfig(): Promise<PaymentGatewayConfig> {

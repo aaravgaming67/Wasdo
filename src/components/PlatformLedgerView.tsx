@@ -316,9 +316,8 @@ export function PlatformLedgerView({
             Weekly Orders &amp; Collections
           </h1>
           <p className="mt-1 text-sm text-[#4B5563]">
-            Gamers pay cafes directly at the counter. Audit every order across
-            venues and collect ₹{WASDO_BOOKING_FEE_INR} per active booking
-            weekly.
+            Audit every order across venues, verify ₹{WASDO_BOOKING_FEE_INR}{' '}
+            Wasdo booking fee UPI UTRs, and track cafe payouts.
           </p>
         </div>
 
@@ -411,17 +410,21 @@ export function PlatformLedgerView({
 
         <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl">
           <p className="text-xs text-[#6B7280]">
-            Weekly Fee to Collect (₹{WASDO_BOOKING_FEE_INR}/order)
+            Wasdo ₹{WASDO_BOOKING_FEE_INR} Fees Earned
           </p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-[#111827] tabular-nums">
-            ₹{summaryStats.feeDueFromCafes.toLocaleString('en-IN')}
+            ₹
+            {(
+              summaryStats.feePaidOnline +
+              summaryStats.feeDueFromCafes +
+              summaryStats.feeMarkedCollected
+            ).toLocaleString('en-IN')}
           </p>
           <p className="mt-0.5 text-[11px] font-mono text-[#6B7280] tabular-nums">
-            {summaryStats.feeMarkedCollected > 0
-              ? `₹${summaryStats.feeMarkedCollected} collected`
-              : summaryStats.feePaidOnline > 0
-                ? `₹${summaryStats.feePaidOnline} paid online`
-                : 'Due from cafes'}
+            ₹{summaryStats.feePaidOnline} paid online
+            {summaryStats.feeDueFromCafes > 0
+              ? ` · ₹${summaryStats.feeDueFromCafes} due weekly`
+              : ''}
           </p>
         </div>
 
@@ -657,14 +660,16 @@ export function PlatformLedgerView({
                     <p className="font-mono text-base font-bold text-[#111827] tabular-nums">
                       ₹{cafeShare}{' '}
                       <span className="text-xs font-normal text-[#6B7280]">
-                        at cafe
+                        {b.balanceDueAtCafe > 0 && !b.cafeBalanceSettled
+                          ? 'at cafe'
+                          : 'to cafe'}
                       </span>
                     </p>
                     <p className="text-xs font-mono text-[#374151] tabular-nums mt-0.5">
                       {b.bookingStatus === 'cancelled'
                         ? 'Cancelled · ₹0 fee'
                         : paidOnline
-                          ? `₹${fee} fee paid online`
+                          ? `₹${fee} fee paid${b.platformFeeUtr ? ` (${b.platformFeeUtr})` : ''}`
                           : weekCollected
                             ? `₹${fee} fee collected`
                             : `₹${fee} Wasdo fee due weekly`}

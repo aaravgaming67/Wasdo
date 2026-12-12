@@ -291,7 +291,7 @@ export default function App() {
       loyaltyDiscountAmount: pendingDraft.loyaltyDiscountAmount,
       platformFee: pendingDraft.platformFee,
       cafePayoutAmount: pendingDraft.cafePayoutAmount,
-      totalAmount: Math.max(5, pendingDraft.cafePayoutAmount),
+      totalAmount: pendingDraft.totalAmount,
       amountPaidNow: payment.amountPaidNow,
       balanceDueAtCafe: payment.balanceDueAtCafe,
       cafeBalanceSettled: payment.balanceDueAtCafe === 0,
