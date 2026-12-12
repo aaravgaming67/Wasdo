@@ -127,15 +127,15 @@ export interface Booking {
   loyaltyRewardSnackId?: string;
   loyaltyRewardSnackName?: string;
   loyaltyDiscountAmount?: number;
-  /** ₹5 Wasdo platform convenience/booking fee sent to 8248014569@ptyes */
+  /** ₹5 Wasdo platform booking fee settled weekly by the cafe owner to 8248014569@ptyes */
   platformFee: number;
-  /** Subtotal payable to the gaming cafe (stationSubtotal + snacksSubtotal) */
+  /** Subtotal for stations + snacks */
   cafePayoutAmount: number;
-  /** Total booking value (cafePayoutAmount + platformFee) */
+  /** Total booking value (cafePayoutAmount + platformFee) paid to cafe */
   totalAmount: number;
-  /** Amount collected online right now (totalAmount for Pay Now, ₹5 for Pay at Cafe) */
+  /** Amount collected online right now (totalAmount for online UPI to cafe) */
   amountPaidNow: number;
-  /** Remaining amount to be collected at the cafe counter (0 for Pay Now, cafePayoutAmount for Pay at Cafe) */
+  /** Remaining amount to be collected at the cafe counter (0 for online UPI, totalAmount for Pay at Cafe) */
   balanceDueAtCafe: number;
   /** True once cafe admin marks counter balance as collected */
   cafeBalanceSettled?: boolean;
@@ -148,6 +148,31 @@ export interface Booking {
   bookingStatus: BookingStatus;
   snackStatus: SnackOrderStatus;
   createdAt: string;
+}
+
+export interface CafeReview {
+  id: string;
+  cafeId: string;
+  userId: string;
+  userName: string;
+  rating: number;
+  comment?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WeeklySettlement {
+  id: string;
+  cafeId: string;
+  cafeOwnerId: string;
+  cafeName: string;
+  weekKey: string;
+  ordersCount: number;
+  feeAmount: number;
+  utr: string;
+  status: 'submitted' | 'verified';
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type AppTab = 'explore' | 'passes' | 'profile' | 'partner' | 'platform';

@@ -223,39 +223,30 @@ export function BookingPassModal({
               <div className="pt-4 border-t border-[#E5E7EB] space-y-1.5 text-xs">
                 <div className="flex items-center justify-between text-[#6B7280]">
                   <span>
-                    {isPayAtCafe
-                      ? `Stations & Snacks (${booking.cafeName})`
-                      : `Paid to ${booking.cafeName}`}
+                    Stations &amp; Snacks ({booking.cafeName})
                   </span>
                   <span className="font-mono text-[#111827] tabular-nums">
                     ₹{cafeShare}
                   </span>
                 </div>
-                {hasOnlinePrepayment ? (
-                  <>
-                    <div className="flex items-center justify-between text-[#6B7280]">
-                      <span>Wasdo Booking Fee (8248014569@ptyes)</span>
-                      <span className="font-mono text-[#111827] tabular-nums">
-                        ₹{fee}
-                      </span>
-                    </div>
-                    {isPayAtCafe && (
-                      <div className="flex items-center justify-between text-[#6B7280]">
-                        <span>Paid Online Now</span>
-                        <span className="font-mono font-semibold text-[#111827] tabular-nums">
-                          ₹{paidNow}
-                        </span>
-                      </div>
-                    )}
-                  </>
-                ) : (
+                <div className="flex items-center justify-between text-[#6B7280]">
+                  <span>
+                    {booking.platformFeeUtr
+                      ? 'Wasdo Booking Fee (8248014569@ptyes)'
+                      : `Wasdo Booking Fee (paid to ${booking.cafeName})`}
+                  </span>
+                  <span className="font-mono text-[#111827] tabular-nums">
+                    ₹{fee}
+                  </span>
+                </div>
+                {isPayAtCafe ? (
                   <div className="flex items-center justify-between text-[#6B7280]">
                     <span>Paid Online Now</span>
                     <span className="font-mono font-semibold text-[#111827] tabular-nums">
-                      ₹0
+                      ₹{booking.platformFeeUtr ? paidNow : 0}
                     </span>
                   </div>
-                )}
+                ) : null}
                 <div className="flex items-center justify-between text-[#6B7280]">
                   <span>Booking Ref</span>
                   <span className="font-mono text-[#111827]">

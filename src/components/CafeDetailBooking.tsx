@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,17 +7,20 @@ import {
   Minus,
   Monitor,
   Plus,
+  Star,
   UtensilsCrossed,
 } from 'lucide-react';
 import type {
   Booking,
   Cafe,
+  CafeReview,
   CartSnackItem,
   SeatLock,
   UserSession,
 } from '../types/wasdo';
 import { CafeImage } from './CafeImage';
 import { WASDO_BOOKING_FEE_INR } from '../lib/payments';
+import { computeCafeRatingSummary } from '../lib/weeks';
 import { getCafeLoyaltySummary, LOYALTY_VISITS_PER_REWARD } from '../lib/loyalty';
 import { LoyaltyCard } from './LoyaltyCard';
 
@@ -42,7 +45,7 @@ export interface PendingBookingDraft {
   cafePayoutAmount: number;
   platformFee: number;
   totalAmount: number;
-  initialPayOption?: 'pay_at_cafe' | 'split_direct';
+  initialPayOption?: 'pay_at_cafe' | 'direct_upi';
 }
 
 interface FloorStation {
@@ -56,10 +59,17 @@ interface FloorStation {
 interface CafeDetailBookingProps {
   cafe: Cafe;
   bookings: Booking[];
+  reviews: CafeReview[];
   seatLocks?: SeatLock[];
   currentUser: UserSession;
   onBack: () => void;
   onProceedToCheckout: (draft: PendingBookingDraft) => void;
+  onConfirmPayAtCafe: (draft: PendingBookingDraft) => Promise<void>;
+  onSubmitReview: (params: {
+    cafeId: string;
+    rating: number;
+    comment?: string;
+  }) => Promise<void>;
 }
 
 const TIME_SLOTS = [
@@ -110,13 +120,19 @@ function getConsolePrefix(name: string): string {
 export function CafeDetailBooking({
   cafe,
   bookings,
+  reviews,
   seatLocks = [],
   currentUser,
   onBack,
   onProceedToCheckout,
+  onConfirmPayAtCafe,
+  onSubmitReview,
 }: CafeDetailBookingProps) {
   const upcomingDays = useMemo(() => getUpcomingDays(7), []);
   const hasConsoles = cafe.hasConsoles && cafe.consoles.length > 0;
+  const canPayOnline = Boolean(
+    cafe.payoutDetails?.upiId || cafe.payoutDetails?.bankAccountNumber
+  );
 
   const [step, setStep] = useState<'seats' | 'snacks'>('seats');
   const [activePhoto, setActivePhoto] = useState<string>(cafe.imageUrl || '');
@@ -130,6 +146,40 @@ export function CafeDetailBooking({
   const [gamerName, setGamerName] = useState<string>(currentUser.name || '');
   const [gamerPhone, setGamerPhone] = useState<string>(currentUser.phone || '');
   const [formError, setFormError] = useState<string>('');
+  const [confirmingOffline, setConfirmingOffline] = useState(false);
+
+  const cafeReviews = useMemo(
+    () => reviews.filter((r) => r.cafeId === cafe.id),
+    [reviews, cafe.id]
+  );
+  const ratingSummary = useMemo(
+    () => computeCafeRatingSummary(reviews, cafe.id),
+    [reviews, cafe.id]
+  );
+  const myExistingReview = useMemo(
+    () => cafeReviews.find((r) => r.userId === currentUser.uid) || null,
+    [cafeReviews, currentUser.uid]
+  );
+
+  const [reviewRating, setReviewRating] = useState<number>(
+    myExistingReview?.rating || 5
+  );
+  const [reviewComment, setReviewComment] = useState<string>(
+    myExistingReview?.comment || ''
+  );
+  const [savingReview, setSavingReview] = useState(false);
+  const [reviewMessage, setReviewMessage] = useState<string>('');
+  const [reviewError, setReviewError] = useState<string>('');
+
+  useEffect(() => {
+    if (myExistingReview) {
+      setReviewRating(myExistingReview.rating);
+      setReviewComment(myExistingReview.comment || '');
+    } else {
+      setReviewRating(5);
+      setReviewComment('');
+    }
+  }, [myExistingReview?.id, myExistingReview?.rating, myExistingReview?.comment]);
 
   const loyalty = useMemo(
     () => getCafeLoyaltySummary(bookings, currentUser.uid, cafe.id),
@@ -352,8 +402,31 @@ export function CafeDetailBooking({
     };
   };
 
-  const handleCheckout = (
-    initialPayOption: 'pay_at_cafe' | 'split_direct' = 'pay_at_cafe'
+  const handleSaveReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReviewError('');
+    setReviewMessage('');
+    setSavingReview(true);
+    try {
+      await onSubmitReview({
+        cafeId: cafe.id,
+        rating: reviewRating,
+        comment: reviewComment.trim() || undefined,
+      });
+      setReviewMessage(
+        myExistingReview ? 'Your rating has been updated.' : 'Thanks! Your rating is live.'
+      );
+    } catch (err: unknown) {
+      setReviewError(
+        err instanceof Error ? err.message : 'Could not save your rating.'
+      );
+    } finally {
+      setSavingReview(false);
+    }
+  };
+
+  const handleCheckout = async (
+    initialPayOption: 'pay_at_cafe' | 'direct_upi' = 'direct_upi'
   ) => {
     if (selectedStations.length === 0) {
       setStep('seats');
@@ -372,7 +445,7 @@ export function CafeDetailBooking({
     setFormError('');
     const { stationType, stationLabel } = buildStationSummaryLabel();
 
-    onProceedToCheckout({
+    const draft: PendingBookingDraft = {
       cafe,
       stationType,
       stationLabel,
@@ -401,7 +474,19 @@ export function CafeDetailBooking({
       platformFee,
       totalAmount,
       initialPayOption,
-    });
+    };
+
+    if (initialPayOption === 'pay_at_cafe') {
+      setConfirmingOffline(true);
+      try {
+        await onConfirmPayAtCafe(draft);
+      } finally {
+        setConfirmingOffline(false);
+      }
+      return;
+    }
+
+    onProceedToCheckout(draft);
   };
 
   const availableCount = stationLookup.size - occupiedSeats.size;
@@ -498,11 +583,23 @@ export function CafeDetailBooking({
           {/* Cafe Details & Hardware Specs */}
           <div className="lg:col-span-6 space-y-4">
             <div>
-              <p className="text-xs text-[#6B7280]">
-                {cafe.area}, {cafe.city}
-                <span aria-hidden="true"> · </span>
-                {cafe.openHours}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[#6B7280]">
+                  {cafe.area}, {cafe.city}
+                  <span aria-hidden="true"> · </span>
+                  {cafe.openHours}
+                </p>
+                {ratingSummary.count > 0 && (
+                  <p className="inline-flex items-center gap-1 text-xs font-semibold text-[#111827] tabular-nums">
+                    <Star className="w-3.5 h-3.5 fill-[#111827] text-[#111827]" />
+                    <span>{ratingSummary.average.toFixed(1)}</span>
+                    <span className="font-normal text-[#6B7280]">
+                      ({ratingSummary.count}{' '}
+                      {ratingSummary.count === 1 ? 'rating' : 'ratings'})
+                    </span>
+                  </p>
+                )}
+              </div>
               <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">
                 {cafe.name}
               </h1>
@@ -824,6 +921,148 @@ export function CafeDetailBooking({
               )}
             </div>
           </section>
+
+          {/* Ratings & Reviews Section */}
+          <section className="space-y-4 pt-2 border-t border-[#E5E7EB]">
+            <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-semibold text-[#111827]">
+                  3. Ratings &amp; Reviews
+                </h2>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  {ratingSummary.count > 0
+                    ? `${ratingSummary.average.toFixed(1)} out of 5 across ${ratingSummary.count} ${ratingSummary.count === 1 ? 'review' : 'reviews'}`
+                    : `No ratings yet — be the first to rate ${cafe.name}`}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Rate Cafe Form */}
+              <form
+                onSubmit={handleSaveReview}
+                className="lg:col-span-5 p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-3"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-[#111827]">
+                    {myExistingReview ? 'Update your rating' : `Rate ${cafe.name}`}
+                  </p>
+                  <p className="text-xs text-[#6B7280] mt-0.5">
+                    Share PC rig quality, vibe, and service feedback
+                  </p>
+                </div>
+
+                {cafe.ownerId === currentUser.uid ? (
+                  <p className="text-xs text-[#6B7280]">
+                    Cafe owners cannot rate their own venue.
+                  </p>
+                ) : (
+                  <>
+                    <div
+                      className="flex items-center gap-1.5"
+                      role="radiogroup"
+                      aria-label="Star rating"
+                    >
+                      {[1, 2, 3, 4, 5].map((starValue) => {
+                        const active = starValue <= reviewRating;
+                        return (
+                          <button
+                            key={starValue}
+                            type="button"
+                            onClick={() => setReviewRating(starValue)}
+                            aria-label={`Rate ${starValue} out of 5 stars`}
+                            className="w-10 h-10 rounded-xl border border-[#E5E7EB] bg-white flex items-center justify-center hover:border-[#111827] transition-colors cursor-pointer"
+                          >
+                            <Star
+                              className={`w-4 h-4 ${
+                                active
+                                  ? 'fill-[#111827] text-[#111827]'
+                                  : 'text-[#9CA3AF]'
+                              }`}
+                            />
+                          </button>
+                        );
+                      })}
+                      <span className="ml-2 font-mono text-xs font-semibold text-[#111827] tabular-nums">
+                        {reviewRating}/5
+                      </span>
+                    </div>
+
+                    <textarea
+                      rows={2}
+                      maxLength={400}
+                      value={reviewComment}
+                      onChange={(e) => setReviewComment(e.target.value)}
+                      placeholder="Optional short review (e.g. Smooth 240Hz monitors and quick snacks)..."
+                      className="w-full p-3 bg-white border border-[#E5E7EB] rounded-xl text-xs sm:text-sm text-[#111827] focus:border-[#111827] resize-none"
+                    />
+
+                    {reviewError && (
+                      <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+                        {reviewError}
+                      </p>
+                    )}
+                    {reviewMessage && (
+                      <p className="text-xs font-medium text-[#111827]">
+                        {reviewMessage}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={savingReview}
+                      className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-medium hover:bg-[#1F2937] transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {savingReview
+                        ? 'Saving...'
+                        : myExistingReview
+                          ? 'Update Rating'
+                          : 'Submit Rating'}
+                    </button>
+                  </>
+                )}
+              </form>
+
+              {/* Recent Reviews List */}
+              <div className="lg:col-span-7 space-y-2.5">
+                {cafeReviews.length === 0 ? (
+                  <div className="p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl text-xs sm:text-sm text-[#6B7280]">
+                    No gamer reviews yet for {cafe.name}.
+                  </div>
+                ) : (
+                  cafeReviews.map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-sm font-semibold text-[#111827] truncate">
+                          {rev.userName}
+                          {rev.userId === currentUser.uid ? ' (You)' : ''}
+                        </p>
+                        <div className="inline-flex items-center gap-1 shrink-0 font-mono text-xs font-semibold text-[#111827] tabular-nums">
+                          <Star className="w-3.5 h-3.5 fill-[#111827] text-[#111827]" />
+                          <span>{rev.rating}.0</span>
+                        </div>
+                      </div>
+                      {rev.comment && (
+                        <p className="text-xs sm:text-sm text-[#374151] leading-relaxed">
+                          {rev.comment}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-[#6B7280] font-mono">
+                        {new Date(rev.updatedAt).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
         </div>
       )}
 
@@ -1139,7 +1378,7 @@ export function CafeDetailBooking({
                 <div className="pt-2.5 border-t border-[#E5E7EB] space-y-1.5 text-xs sm:text-sm">
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[#4B5563]">
-                      Payable to {cafe.name}
+                      Stations &amp; Snacks
                     </span>
                     <span className="font-mono text-[#111827] tabular-nums">
                       ₹{cafePayoutAmount}
@@ -1147,7 +1386,7 @@ export function CafeDetailBooking({
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[#4B5563]">
-                      Wasdo Online Booking Fee
+                      Wasdo Booking Fee
                     </span>
                     <span className="font-mono text-[#111827] tabular-nums">
                       ₹{platformFee}
@@ -1156,7 +1395,9 @@ export function CafeDetailBooking({
                 </div>
 
                 <div className="pt-3 border-t border-[#E5E7EB] flex items-baseline justify-between">
-                  <span className="font-semibold text-[#111827]">Total Booking Value</span>
+                  <span className="font-semibold text-[#111827]">
+                    Total Payable to {cafe.name}
+                  </span>
                   <span className="font-mono text-xl font-bold text-[#111827] tabular-nums">
                     ₹{totalAmount}
                   </span>
@@ -1170,27 +1411,36 @@ export function CafeDetailBooking({
               )}
 
               <div className="space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleCheckout('pay_at_cafe')}
-                  className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer tabular-nums"
-                >
-                  Pay ₹{platformFee} Booking Fee Now · ₹{cafePayoutAmount} at Cafe
-                </button>
-
-                {(cafe.payoutDetails?.upiId || cafe.payoutDetails?.bankAccountNumber) && (
+                {canPayOnline && (
                   <button
                     type="button"
-                    onClick={() => handleCheckout('split_direct')}
-                    className="w-full h-12 rounded-xl border border-[#111827] bg-white text-[#111827] text-sm font-semibold hover:bg-[#F8F9FA] active:scale-[0.99] transition-all cursor-pointer tabular-nums"
+                    disabled={confirmingOffline}
+                    onClick={() => void handleCheckout('direct_upi')}
+                    className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer tabular-nums disabled:opacity-60"
                   >
-                    Pay Cafe &amp; ₹{platformFee} Fee Separately via UPI
+                    Pay Online · ₹{totalAmount}
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  disabled={confirmingOffline}
+                  onClick={() => void handleCheckout('pay_at_cafe')}
+                  className={
+                    canPayOnline
+                      ? 'w-full h-12 rounded-xl border border-[#111827] bg-white text-[#111827] text-sm font-semibold hover:bg-[#F8F9FA] active:scale-[0.99] transition-all cursor-pointer tabular-nums disabled:opacity-60'
+                      : 'w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer tabular-nums disabled:opacity-60'
+                  }
+                >
+                  {confirmingOffline
+                    ? 'Confirming Reservation...'
+                    : `Pay at Cafe · ₹${totalAmount}`}
+                </button>
               </div>
 
               <p className="text-[11px] text-[#6B7280] text-center tabular-nums">
-                Pay the ₹{platformFee} Wasdo booking fee via UPI link to lock seats, and pay ₹{cafePayoutAmount} directly to {cafe.name}
+                Pay ₹{totalAmount} directly to {cafe.name} in one step (includes
+                ₹{platformFee} Wasdo booking fee)
               </p>
             </div>
           </aside>

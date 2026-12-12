@@ -30,6 +30,7 @@ interface CafeOnboardingWizardProps {
   owner: OwnerSession;
   onComplete: (newCafe: Cafe) => Promise<void>;
   onCancel?: () => void;
+  onSwitchToGamer?: () => void;
 }
 
 interface ConsoleDraft {
@@ -64,6 +65,7 @@ export function CafeOnboardingWizard({
   owner,
   onComplete,
   onCancel,
+  onSwitchToGamer,
 }: CafeOnboardingWizardProps) {
   const [step, setStep] = useState(0);
   const [error, setError] = useState('');
@@ -417,7 +419,7 @@ export function CafeOnboardingWizard({
           </p>
         </div>
 
-        {onCancel && (
+        {onCancel ? (
           <button
             type="button"
             onClick={onCancel}
@@ -425,7 +427,15 @@ export function CafeOnboardingWizard({
           >
             Cancel
           </button>
-        )}
+        ) : onSwitchToGamer ? (
+          <button
+            type="button"
+            onClick={onSwitchToGamer}
+            className="text-xs font-medium text-[#6B7280] hover:text-[#111827] min-h-[40px] px-2 cursor-pointer whitespace-nowrap"
+          >
+            Switch to Gamer
+          </button>
+        ) : null}
       </div>
 
       {/* Step Progress Indicator */}

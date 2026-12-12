@@ -203,6 +203,41 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCafeReview(data) {
+      return data.keys().hasAll(['id', 'cafeId', 'userId', 'userName', 'rating', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'cafeId', 'userId', 'userName', 'rating', 'comment', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.cafeId) &&
+        isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        (!('comment' in data) || (data.comment is string && data.comment.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWeeklySettlement(data) {
+      return data.keys().hasAll([
+          'id', 'cafeId', 'cafeOwnerId', 'cafeName', 'weekKey',
+          'ordersCount', 'feeAmount', 'utr', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'cafeId', 'cafeOwnerId', 'cafeName', 'weekKey',
+          'ordersCount', 'feeAmount', 'utr', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.cafeId) &&
+        isValidId(data.cafeOwnerId) &&
+        data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 120 &&
+        data.weekKey is string && data.weekKey.size() == 10 && data.weekKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.ordersCount is number && data.ordersCount >= 1 && data.ordersCount <= 10000 &&
+        data.feeAmount is number && data.feeAmount == data.ordersCount * 5 &&
+        data.utr is string && data.utr.size() >= 1 && data.utr.size() <= 64 &&
+        data.status in ['submitted', 'verified'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection: /admins/{adminId}
     // =========================================================================
@@ -395,6 +430,102 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // =========================================================================
+    // Collection: /cafeReviews/{reviewId} (1 Rating per Gamer per Cafe)
+    // =========================================================================
+    match /cafeReviews/{reviewId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isVerified() &&
+        isValidId(reviewId) &&
+        isValidCafeReview(incoming()) &&
+        reviewId == incoming().cafeId + '__' + request.auth.uid &&
+        incoming().id == reviewId &&
+        incoming().userId == request.auth.uid &&
+        exists(/databases/$(database)/documents/cafes/$(incoming().cafeId)) &&
+        get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.ownerId != request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(reviewId) &&
+        isValidCafeReview(incoming()) &&
+        existing().userId == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().cafeId == existing().cafeId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'userName', 'rating', 'comment', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() &&
+        isValidId(reviewId) &&
+        (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // Collection: /weeklySettlements/{settlementId} (Cafe -> Wasdo ₹5/sale)
+    // =========================================================================
+    match /weeklySettlements/{settlementId} {
+      allow get: if isSignedIn() &&
+        isValidId(settlementId) &&
+        (existing().cafeOwnerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() && (
+        resource.data.cafeOwnerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isVerified() &&
+        isValidId(settlementId) &&
+        isValidWeeklySettlement(incoming()) &&
+        settlementId == incoming().cafeId + '__' + incoming().weekKey &&
+        incoming().id == settlementId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().cafeOwnerId == request.auth.uid &&
+            incoming().status == 'submitted' &&
+            (
+              !exists(/databases/$(database)/documents/cafes/$(incoming().cafeId)) ||
+              get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.ownerId == request.auth.uid
+            )
+          ) ||
+          isAdmin()
+        );
+
+      allow update: if isVerified() &&
+        isValidId(settlementId) &&
+        isValidWeeklySettlement(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().cafeId == existing().cafeId &&
+        incoming().cafeOwnerId == existing().cafeOwnerId &&
+        incoming().weekKey == existing().weekKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().cafeOwnerId == request.auth.uid &&
+            existing().status == 'submitted' &&
+            incoming().status == 'submitted' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ordersCount', 'feeAmount', 'utr', 'updatedAt'
+            ])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ordersCount', 'feeAmount', 'utr', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(settlementId);
     }
   }
 }

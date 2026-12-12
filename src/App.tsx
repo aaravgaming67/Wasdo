@@ -4,25 +4,33 @@ import type {
   Booking,
   BookingStatus,
   Cafe,
+  CafeReview,
   SeatLock,
   SnackOrderStatus,
   UserRole,
   UserSession,
+  WeeklySettlement,
 } from './types/wasdo';
 import {
   createBooking,
   createCafeInCloud,
+  deleteCafeInCloud,
   signOutUserAccount,
   subscribeAdminAllBookings,
+  subscribeAdminWeeklySettlements,
   subscribeAuthState,
+  subscribeCafeReviews,
   subscribeCafeSeatLocks,
   subscribeListedCafes,
+  subscribeOwnerWeeklySettlements,
   subscribeUserBookings,
   updateBookingStatus,
   updateCafeBalanceSettled,
   updateCafeInCloud,
   updateSnackStatus,
   updateUserProfile,
+  upsertCafeReview,
+  upsertWeeklySettlement,
 } from './services/wasdoStore';
 import { AuthGate } from './components/AuthGate';
 import { Navbar } from './components/Navbar';
@@ -59,6 +67,9 @@ export default function App() {
   const [cafesLoaded, setCafesLoaded] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [adminBookings, setAdminBookings] = useState<Booking[]>([]);
+  const [reviews, setReviews] = useState<CafeReview[]>([]);
+  const [ownerSettlements, setOwnerSettlements] = useState<WeeklySettlement[]>([]);
+  const [adminSettlements, setAdminSettlements] = useState<WeeklySettlement[]>([]);
   const [seatLocks, setSeatLocks] = useState<SeatLock[]>([]);
 
   const [selectedCafeId, setSelectedCafeId] = useState<string | null>(null);
@@ -111,6 +122,9 @@ export default function App() {
       setCafes([]);
       setBookings([]);
       setAdminBookings([]);
+      setReviews([]);
+      setOwnerSettlements([]);
+      setAdminSettlements([]);
       setCafesLoaded(false);
       return;
     }
@@ -137,16 +151,36 @@ export default function App() {
       }
     );
 
+    const unsubReviews = subscribeCafeReviews((liveReviews) => {
+      setReviews(liveReviews);
+    });
+
+    const unsubOwnerSettlements = subscribeOwnerWeeklySettlements(
+      currentUid,
+      (liveSettlements) => {
+        setOwnerSettlements(liveSettlements);
+      }
+    );
+
     const unsubAdminBookings = isPlatformAdmin
       ? subscribeAdminAllBookings((allBookings) => {
           setAdminBookings(allBookings);
         })
       : undefined;
 
+    const unsubAdminSettlements = isPlatformAdmin
+      ? subscribeAdminWeeklySettlements((allSettlements) => {
+          setAdminSettlements(allSettlements);
+        })
+      : undefined;
+
     return () => {
       unsubCafes();
       unsubBookings();
+      unsubReviews();
+      unsubOwnerSettlements();
       unsubAdminBookings?.();
+      unsubAdminSettlements?.();
     };
   }, [authReady, currentUid, isPlatformAdmin, showToast]);
 
@@ -261,37 +295,40 @@ export default function App() {
     }
   };
 
-  const handlePaymentSuccess = async (payment: CompletedPaymentResult) => {
-    if (!pendingDraft || !currentUser) return;
+  const finalizeBooking = async (
+    draft: PendingBookingDraft,
+    payment: CompletedPaymentResult
+  ) => {
+    if (!currentUser) return;
 
     const newBooking: Booking = {
       id: `bkg-${Date.now()}`,
       passCode: generatePassCode(),
-      cafeId: pendingDraft.cafe.id,
-      cafeOwnerId: pendingDraft.cafe.ownerId,
-      cafeName: pendingDraft.cafe.name,
-      cafeLocation: `${pendingDraft.cafe.area}, ${pendingDraft.cafe.city}`,
+      cafeId: draft.cafe.id,
+      cafeOwnerId: draft.cafe.ownerId,
+      cafeName: draft.cafe.name,
+      cafeLocation: `${draft.cafe.area}, ${draft.cafe.city}`,
       gamerId: currentUser.uid,
-      gamerName: pendingDraft.gamerName,
-      gamerPhone: pendingDraft.gamerPhone,
-      stationType: pendingDraft.stationType,
-      stationLabel: pendingDraft.stationLabel,
-      seatAssigned: pendingDraft.selectedSeats.join(', '),
-      selectedSeats: pendingDraft.selectedSeats,
-      quantity: pendingDraft.quantity,
-      hourlyRate: pendingDraft.hourlyRate,
-      date: pendingDraft.date,
-      timeSlot: pendingDraft.timeSlot,
-      durationHours: pendingDraft.durationHours,
-      stationSubtotal: pendingDraft.stationSubtotal,
-      snacks: pendingDraft.snacks,
-      snacksSubtotal: pendingDraft.snacksSubtotal,
-      loyaltyRewardSnackId: pendingDraft.loyaltyRewardSnackId,
-      loyaltyRewardSnackName: pendingDraft.loyaltyRewardSnackName,
-      loyaltyDiscountAmount: pendingDraft.loyaltyDiscountAmount,
-      platformFee: pendingDraft.platformFee,
-      cafePayoutAmount: pendingDraft.cafePayoutAmount,
-      totalAmount: pendingDraft.totalAmount,
+      gamerName: draft.gamerName,
+      gamerPhone: draft.gamerPhone,
+      stationType: draft.stationType,
+      stationLabel: draft.stationLabel,
+      seatAssigned: draft.selectedSeats.join(', '),
+      selectedSeats: draft.selectedSeats,
+      quantity: draft.quantity,
+      hourlyRate: draft.hourlyRate,
+      date: draft.date,
+      timeSlot: draft.timeSlot,
+      durationHours: draft.durationHours,
+      stationSubtotal: draft.stationSubtotal,
+      snacks: draft.snacks,
+      snacksSubtotal: draft.snacksSubtotal,
+      loyaltyRewardSnackId: draft.loyaltyRewardSnackId,
+      loyaltyRewardSnackName: draft.loyaltyRewardSnackName,
+      loyaltyDiscountAmount: draft.loyaltyDiscountAmount,
+      platformFee: draft.platformFee,
+      cafePayoutAmount: draft.cafePayoutAmount,
+      totalAmount: draft.totalAmount,
       amountPaidNow: payment.amountPaidNow,
       balanceDueAtCafe: payment.balanceDueAtCafe,
       cafeBalanceSettled: payment.balanceDueAtCafe === 0,
@@ -302,18 +339,34 @@ export default function App() {
       paymentMethod: payment.paymentMethod,
       paymentDetail: payment.paymentDetail,
       bookingStatus: 'confirmed',
-      snackStatus: pendingDraft.snacks.length > 0 ? 'pending' : 'none',
+      snackStatus: draft.snacks.length > 0 ? 'pending' : 'none',
       createdAt: new Date().toISOString(),
     };
 
     try {
-      const saved = await createBooking(newBooking, pendingDraft.cafe.ownerId);
+      const saved = await createBooking(newBooking, draft.cafe.ownerId);
       setPendingDraft(null);
       setActivePassModal(saved);
       showToast(`Booking confirmed! Pass ${saved.passCode} ready.`);
     } catch {
       showToast('Could not save booking to cloud. Please try again.');
     }
+  };
+
+  const handlePaymentSuccess = async (payment: CompletedPaymentResult) => {
+    if (!pendingDraft) return;
+    await finalizeBooking(pendingDraft, payment);
+  };
+
+  const handleConfirmPayAtCafe = async (draft: PendingBookingDraft) => {
+    await finalizeBooking(draft, {
+      paymentId: `CAFE-${Date.now().toString().slice(-8)}`,
+      paymentMode: 'pay_at_cafe',
+      paymentMethod: 'upi',
+      paymentDetail: `Pay ₹${draft.totalAmount} at ${draft.cafe.name} Counter`,
+      amountPaidNow: draft.platformFee,
+      balanceDueAtCafe: draft.totalAmount,
+    });
   };
 
   const handleCafeCreated = async (newCafe: Cafe) => {
@@ -328,6 +381,61 @@ export default function App() {
   const handleCafeUpdated = async (updatedCafe: Cafe) => {
     await updateCafeInCloud(updatedCafe);
     showToast('Published! Cafe listing updated live.');
+  };
+
+  const handleDeleteCafe = async (cafeId: string) => {
+    const target = cafes.find((c) => c.id === cafeId);
+    await deleteCafeInCloud(cafeId);
+    setCafes((prev) => prev.filter((c) => c.id !== cafeId));
+    if (selectedCafeId === cafeId) {
+      setSelectedCafeId(null);
+    }
+    showToast(`${target?.name || 'Cafe'} has been shut down and removed.`);
+  };
+
+  const handleSubmitReview = async (params: {
+    cafeId: string;
+    rating: number;
+    comment?: string;
+  }) => {
+    if (!currentUser) return;
+    await upsertCafeReview({
+      cafeId: params.cafeId,
+      userName: currentUser.name,
+      rating: params.rating,
+      comment: params.comment,
+    });
+    showToast('Rating saved!');
+  };
+
+  const handleSubmitWeeklySettlement = async (params: {
+    cafeId: string;
+    cafeOwnerId: string;
+    cafeName: string;
+    weekKey: string;
+    ordersCount: number;
+    utr: string;
+  }) => {
+    await upsertWeeklySettlement({
+      ...params,
+      status: 'submitted',
+    });
+    showToast('Weekly Wasdo fee UTR submitted!');
+  };
+
+  const handleVerifyWeeklySettlement = async (params: {
+    cafeId: string;
+    cafeOwnerId: string;
+    cafeName: string;
+    weekKey: string;
+    ordersCount: number;
+    utr: string;
+  }) => {
+    await upsertWeeklySettlement({
+      ...params,
+      status: 'verified',
+    });
+    showToast(`Verified weekly settlement for ${params.cafeName}.`);
   };
 
   const handleUpdateBookingStatus = async (
@@ -432,18 +540,27 @@ export default function App() {
                 ? () => setShowOnboardingWizard(false)
                 : undefined
             }
+            onSwitchToGamer={
+              ownerCafes.length === 0
+                ? () => void handleSwitchRole('gamer')
+                : undefined
+            }
           />
         ) : activeTab === 'partner' && currentUser.role === 'owner' ? (
           <CafeAdminDashboard
             owner={currentUser}
             ownerCafes={ownerCafes}
             bookings={bookings}
+            reviews={reviews}
+            weeklySettlements={ownerSettlements}
             onRegisterAnotherCafe={() => setShowOnboardingWizard(true)}
             onOpenProfileEditor={() => handleSelectTab('profile')}
             onUpdateBookingStatus={handleUpdateBookingStatus}
             onUpdateSnackStatus={handleUpdateSnackStatus}
             onToggleCafeBalanceSettled={handleToggleCafeBalanceSettled}
             onUpdateCafe={handleCafeUpdated}
+            onDeleteCafe={handleDeleteCafe}
+            onSubmitWeeklySettlement={handleSubmitWeeklySettlement}
             onPreviewCafeInFeed={(cafe) => {
               setSelectedCafeId(cafe.id);
               setActiveTab('explore');
@@ -454,7 +571,9 @@ export default function App() {
           <PlatformLedgerView
             bookings={adminBookings}
             cafes={cafes}
+            weeklySettlements={adminSettlements}
             adminEmail={currentUser.email}
+            onVerifyWeeklySettlement={handleVerifyWeeklySettlement}
           />
         ) : activeTab === 'profile' ? (
           <ProfileView
@@ -481,14 +600,18 @@ export default function App() {
           <CafeDetailBooking
             cafe={selectedCafe}
             bookings={bookings}
+            reviews={reviews}
             seatLocks={seatLocks}
             currentUser={currentUser}
             onBack={() => setSelectedCafeId(null)}
             onProceedToCheckout={(draft) => setPendingDraft(draft)}
+            onConfirmPayAtCafe={handleConfirmPayAtCafe}
+            onSubmitReview={handleSubmitReview}
           />
         ) : (
           <ExploreCafes
             cafes={cafes}
+            reviews={reviews}
             loyaltyCards={
               currentUser.role === 'gamer' ? gamerLoyaltyCards : undefined
             }

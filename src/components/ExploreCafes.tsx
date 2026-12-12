@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Search, SlidersHorizontal, X } from 'lucide-react';
-import type { Cafe } from '../types/wasdo';
+import { ArrowRight, Search, SlidersHorizontal, Star, X } from 'lucide-react';
+import type { Cafe, CafeReview } from '../types/wasdo';
 import { CafeImage } from './CafeImage';
 import { LoyaltyCardList } from './LoyaltyCard';
 import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
+import { computeCafeRatingSummary } from '../lib/weeks';
 
 interface ExploreCafesProps {
   cafes: Cafe[];
+  reviews?: CafeReview[];
   loyaltyCards?: CafeLoyaltyCardEntry[];
   onSelectCafe: (cafe: Cafe) => void;
   onListCafeClick: () => void;
@@ -17,6 +19,7 @@ type ConsoleFilter = 'all' | 'consoles' | 'pc-only';
 
 export function ExploreCafes({
   cafes,
+  reviews = [],
   loyaltyCards,
   onSelectCafe,
   onListCafeClick,
@@ -313,14 +316,28 @@ export function ExploreCafes({
 
               <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
                 <div>
-                  {/* Quiet location line (zero-pill metadata) */}
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="text-xs text-[#6B7280] truncate">
-                      {cafe.area}, {cafe.city}
-                      <span aria-hidden="true"> · </span>
-                      {cafe.openHours}
-                    </p>
-                  </div>
+                  {/* Quiet location & rating line (zero-pill metadata) */}
+                  {(() => {
+                    const rating = computeCafeRatingSummary(reviews, cafe.id);
+                    return (
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-xs text-[#6B7280] truncate">
+                          {cafe.area}, {cafe.city}
+                          <span aria-hidden="true"> · </span>
+                          {cafe.openHours}
+                        </p>
+                        {rating.count > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#111827] tabular-nums shrink-0">
+                            <Star className="w-3.5 h-3.5 fill-[#111827] text-[#111827]" />
+                            <span>{rating.average.toFixed(1)}</span>
+                            <span className="font-normal text-[#6B7280]">
+                              ({rating.count})
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Primary Title & Hourly Rate */}
                   <div className="mt-1.5 flex items-baseline justify-between gap-4">

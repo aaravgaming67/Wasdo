@@ -1,12 +1,33 @@
 import { useMemo, useState } from 'react';
 import { Check, Search, Store } from 'lucide-react';
-import type { Booking, BookingStatus, Cafe } from '../types/wasdo';
+import type {
+  Booking,
+  BookingStatus,
+  Cafe,
+  WeeklySettlement,
+} from '../types/wasdo';
 import { WASDO_BOOKING_FEE_INR } from '../lib/payments';
+import {
+  formatWeekRange,
+  getBookingFeeAmount,
+  getBookingWeekKey,
+  getMondayKeyFromDate,
+  wasFeePaidDirectlyOnlineByGamer,
+} from '../lib/weeks';
 
 interface PlatformLedgerViewProps {
   bookings: Booking[];
   cafes: Cafe[];
+  weeklySettlements?: WeeklySettlement[];
   adminEmail: string;
+  onVerifyWeeklySettlement?: (params: {
+    cafeId: string;
+    cafeOwnerId: string;
+    cafeName: string;
+    weekKey: string;
+    ordersCount: number;
+    utr: string;
+  }) => Promise<void>;
 }
 
 const COLLECTIONS_STORAGE_KEY = 'wasdo_weekly_collections_v1';
@@ -17,53 +38,6 @@ const STATUS_LABELS: Record<BookingStatus, string> = {
   completed: 'Completed',
   cancelled: 'Cancelled',
 };
-
-function toLocalIsoDate(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
-    2,
-    '0'
-  )}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-function getMondayKeyFromDate(date: Date): string {
-  const copy = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const day = copy.getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
-  const diffToMonday = day === 0 ? -6 : 1 - day;
-  copy.setDate(copy.getDate() + diffToMonday);
-  return toLocalIsoDate(copy);
-}
-
-function getBookingWeekKey(booking: Booking): string {
-  const created = booking.createdAt ? new Date(booking.createdAt) : null;
-  if (created && !Number.isNaN(created.getTime())) {
-    return getMondayKeyFromDate(created);
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(booking.date)) {
-    const [y, m, d] = booking.date.split('-').map(Number);
-    return getMondayKeyFromDate(new Date(y, m - 1, d));
-  }
-  return getMondayKeyFromDate(new Date());
-}
-
-function formatWeekRange(weekStartIso: string): string {
-  const [y, m, d] = weekStartIso.split('-').map(Number);
-  const start = new Date(y, m - 1, d);
-  const end = new Date(y, m - 1, d + 6);
-  const startStr = start.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-  });
-  const endStr = end.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-  return `${startStr} – ${endStr}`;
-}
-
-function isCollectedOnlineBooking(booking: Booking): boolean {
-  return Boolean(booking.platformFeeUtr) || booking.paymentMethod === 'razorpay';
-}
 
 function loadWeeklyCollections(): Record<string, string> {
   try {
@@ -82,7 +56,9 @@ function loadWeeklyCollections(): Record<string, string> {
 export function PlatformLedgerView({
   bookings,
   cafes,
+  weeklySettlements = [],
   adminEmail,
+  onVerifyWeeklySettlement,
 }: PlatformLedgerViewProps) {
   const thisWeekKey = useMemo(() => getMondayKeyFromDate(new Date()), []);
   const lastWeekKey = useMemo(() => {
@@ -97,6 +73,7 @@ export function PlatformLedgerView({
   const [selectedCafeId, setSelectedCafeId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'active' | 'all'>('active');
   const [searchQuery, setSearchQuery] = useState('');
+  const [verifyingKey, setVerifyingKey] = useState<string | null>(null);
   const [collectedMap, setCollectedMap] = useState<Record<string, string>>(() =>
     loadWeeklyCollections()
   );
@@ -108,6 +85,14 @@ export function PlatformLedgerView({
     }
     return map;
   }, [cafes]);
+
+  const settlementLookup = useMemo(() => {
+    const map = new Map<string, WeeklySettlement>();
+    for (const s of weeklySettlements) {
+      map.set(`${s.weekKey}::${s.cafeId}`, s);
+    }
+    return map;
+  }, [weeklySettlements]);
 
   const availableWeekKeys = useMemo(() => {
     const keys = new Set<string>([thisWeekKey, lastWeekKey]);
@@ -123,7 +108,7 @@ export function PlatformLedgerView({
     [availableWeekKeys, thisWeekKey, lastWeekKey]
   );
 
-  const toggleWeekCafeCollected = (weekKey: string, cafeId: string) => {
+  const toggleWeekCafeCollectedLocal = (weekKey: string, cafeId: string) => {
     const key = `${weekKey}::${cafeId}`;
     setCollectedMap((prev) => {
       const next = { ...prev };
@@ -159,6 +144,7 @@ export function PlatformLedgerView({
       key: string;
       weekKey: string;
       cafeId: string;
+      cafeOwnerId: string;
       cafeName: string;
       cafeLocation: string;
       activeOrders: number;
@@ -167,6 +153,7 @@ export function PlatformLedgerView({
       weeklyCollectOrders: number;
       weeklyFeeToCollect: number;
       paidOnlineFee: number;
+      settlement?: WeeklySettlement;
       isCollected: boolean;
     }
 
@@ -178,6 +165,7 @@ export function PlatformLedgerView({
       const weekKey = getBookingWeekKey(b);
       const rowKey = `${weekKey}::${b.cafeId}`;
       const cafeMeta = cafeLookup.get(b.cafeId);
+      const cloudSettlement = settlementLookup.get(rowKey);
 
       let row = map.get(rowKey);
       if (!row) {
@@ -185,6 +173,7 @@ export function PlatformLedgerView({
           key: rowKey,
           weekKey,
           cafeId: b.cafeId,
+          cafeOwnerId: cafeMeta?.ownerId || b.cafeOwnerId || '',
           cafeName: cafeMeta?.name || b.cafeName || 'Gaming Cafe',
           cafeLocation:
             cafeMeta ? `${cafeMeta.area}, ${cafeMeta.city}` : b.cafeLocation,
@@ -194,7 +183,9 @@ export function PlatformLedgerView({
           weeklyCollectOrders: 0,
           weeklyFeeToCollect: 0,
           paidOnlineFee: 0,
-          isCollected: Boolean(collectedMap[rowKey]),
+          settlement: cloudSettlement,
+          isCollected:
+            cloudSettlement?.status === 'verified' || Boolean(collectedMap[rowKey]),
         };
         map.set(rowKey, row);
       }
@@ -209,8 +200,8 @@ export function PlatformLedgerView({
         b.cafePayoutAmount ?? b.stationSubtotal + b.snacksSubtotal;
       row.cafeVolume += cafeShare;
 
-      const fee = b.platformFee ?? WASDO_BOOKING_FEE_INR;
-      if (isCollectedOnlineBooking(b)) {
+      const fee = getBookingFeeAmount(b);
+      if (wasFeePaidDirectlyOnlineByGamer(b)) {
         row.paidOnlineFee += fee;
       } else {
         row.weeklyCollectOrders += 1;
@@ -225,7 +216,7 @@ export function PlatformLedgerView({
         if (weekCmp !== 0) return weekCmp;
         return b.weeklyFeeToCollect - a.weeklyFeeToCollect;
       });
-  }, [periodBookings, selectedCafeId, cafeLookup, collectedMap]);
+  }, [periodBookings, selectedCafeId, cafeLookup, settlementLookup, collectedMap]);
 
   const summaryStats = useMemo(() => {
     let activeOrders = 0;
@@ -304,6 +295,28 @@ export function PlatformLedgerView({
               : periodMode
         );
 
+  const handleMarkVerified = async (row: (typeof weeklySettlementRows)[number]) => {
+    if (onVerifyWeeklySettlement && row.cafeOwnerId && row.weeklyCollectOrders > 0) {
+      setVerifyingKey(row.key);
+      try {
+        await onVerifyWeeklySettlement({
+          cafeId: row.cafeId,
+          cafeOwnerId: row.cafeOwnerId,
+          cafeName: row.cafeName,
+          weekKey: row.weekKey,
+          ordersCount: row.weeklyCollectOrders,
+          utr: row.settlement?.utr || 'ADMIN_VERIFIED',
+        });
+      } catch {
+        toggleWeekCafeCollectedLocal(row.weekKey, row.cafeId);
+      } finally {
+        setVerifyingKey(null);
+      }
+    } else {
+      toggleWeekCafeCollectedLocal(row.weekKey, row.cafeId);
+    }
+  };
+
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-28 md:pb-16 space-y-6">
       {/* Header */}
@@ -316,8 +329,8 @@ export function PlatformLedgerView({
             Weekly Orders &amp; Collections
           </h1>
           <p className="mt-1 text-sm text-[#4B5563]">
-            Audit every order across venues, verify ₹{WASDO_BOOKING_FEE_INR}{' '}
-            Wasdo booking fee UPI UTRs, and track cafe payouts.
+            Track every order across cafes and verify the ₹{WASDO_BOOKING_FEE_INR}
+            /sale weekly settlements submitted by cafe owners.
           </p>
         </div>
 
@@ -410,7 +423,7 @@ export function PlatformLedgerView({
 
         <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl">
           <p className="text-xs text-[#6B7280]">
-            Wasdo ₹{WASDO_BOOKING_FEE_INR} Fees Earned
+            Wasdo ₹{WASDO_BOOKING_FEE_INR}/Sale Fees
           </p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-[#111827] tabular-nums">
             ₹
@@ -421,15 +434,15 @@ export function PlatformLedgerView({
             ).toLocaleString('en-IN')}
           </p>
           <p className="mt-0.5 text-[11px] font-mono text-[#6B7280] tabular-nums">
-            ₹{summaryStats.feePaidOnline} paid online
+            ₹{summaryStats.feeMarkedCollected + summaryStats.feePaidOnline} collected
             {summaryStats.feeDueFromCafes > 0
-              ? ` · ₹${summaryStats.feeDueFromCafes} due weekly`
+              ? ` · ₹${summaryStats.feeDueFromCafes} due from cafes`
               : ''}
           </p>
         </div>
 
         <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl">
-          <p className="text-xs text-[#6B7280]">Cafe Counter Volume</p>
+          <p className="text-xs text-[#6B7280]">Cafe Sales Volume</p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-[#111827] tabular-nums">
             ₹{summaryStats.totalCafeVolume.toLocaleString('en-IN')}
           </p>
@@ -497,13 +510,16 @@ export function PlatformLedgerView({
                       {row.activeOrders}{' '}
                       {row.activeOrders === 1 ? 'order' : 'orders'} · Cafe
                       sales ₹{row.cafeVolume.toLocaleString('en-IN')}
-                      {row.paidOnlineFee > 0
-                        ? ` · ₹${row.paidOnlineFee} paid online earlier`
-                        : ''}
                     </p>
                     {payoutHint && (
                       <p className="text-xs text-[#6B7280] font-mono">
                         {payoutHint}
+                      </p>
+                    )}
+                    {row.settlement && (
+                      <p className="text-xs text-[#111827] font-mono tabular-nums">
+                        Cafe submitted ₹{row.settlement.feeAmount} · UTR{' '}
+                        {row.settlement.utr} ({row.settlement.status})
                       </p>
                     )}
                   </div>
@@ -522,10 +538,9 @@ export function PlatformLedgerView({
                     {row.weeklyFeeToCollect > 0 && (
                       <button
                         type="button"
-                        onClick={() =>
-                          toggleWeekCafeCollected(row.weekKey, row.cafeId)
-                        }
-                        className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap ${
+                        disabled={verifyingKey === row.key}
+                        onClick={() => handleMarkVerified(row)}
+                        className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap disabled:opacity-60 ${
                           row.isCollected
                             ? 'bg-white text-[#111827] border-[#111827]'
                             : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
@@ -533,9 +548,13 @@ export function PlatformLedgerView({
                       >
                         {row.isCollected && <Check className="w-3.5 h-3.5" />}
                         <span>
-                          {row.isCollected
-                            ? `Collected ₹${row.weeklyFeeToCollect}`
-                            : `Mark ₹${row.weeklyFeeToCollect} Collected`}
+                          {verifyingKey === row.key
+                            ? 'Saving...'
+                            : row.isCollected
+                              ? `Collected ₹${row.weeklyFeeToCollect}`
+                              : row.settlement
+                                ? `Verify ₹${row.settlement.feeAmount} UTR`
+                                : `Mark ₹${row.weeklyFeeToCollect} Collected`}
                         </span>
                       </button>
                     )}
@@ -608,10 +627,13 @@ export function PlatformLedgerView({
             {filteredOrders.map((b) => {
               const cafeShare =
                 b.cafePayoutAmount ?? b.stationSubtotal + b.snacksSubtotal;
-              const fee = b.platformFee ?? WASDO_BOOKING_FEE_INR;
-              const paidOnline = isCollectedOnlineBooking(b);
+              const fee = getBookingFeeAmount(b);
+              const paidOnline = wasFeePaidDirectlyOnlineByGamer(b);
               const weekKey = getBookingWeekKey(b);
-              const weekCollected = Boolean(collectedMap[`${weekKey}::${b.cafeId}`]);
+              const cloudSettlement = settlementLookup.get(`${weekKey}::${b.cafeId}`);
+              const weekCollected =
+                cloudSettlement?.status === 'verified' ||
+                Boolean(collectedMap[`${weekKey}::${b.cafeId}`]);
 
               return (
                 <div
@@ -658,9 +680,9 @@ export function PlatformLedgerView({
 
                   <div className="sm:text-right shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#E5E7EB]">
                     <p className="font-mono text-base font-bold text-[#111827] tabular-nums">
-                      ₹{cafeShare}{' '}
+                      ₹{b.totalAmount ?? cafeShare + fee}{' '}
                       <span className="text-xs font-normal text-[#6B7280]">
-                        {b.balanceDueAtCafe > 0 && !b.cafeBalanceSettled
+                        {b.paymentMode === 'pay_at_cafe' && !b.cafeBalanceSettled
                           ? 'at cafe'
                           : 'to cafe'}
                       </span>
@@ -669,10 +691,12 @@ export function PlatformLedgerView({
                       {b.bookingStatus === 'cancelled'
                         ? 'Cancelled · ₹0 fee'
                         : paidOnline
-                          ? `₹${fee} fee paid${b.platformFeeUtr ? ` (${b.platformFeeUtr})` : ''}`
+                          ? `₹${fee} fee paid (${b.platformFeeUtr})`
                           : weekCollected
                             ? `₹${fee} fee collected`
-                            : `₹${fee} Wasdo fee due weekly`}
+                            : cloudSettlement
+                              ? `₹${fee} UTR submitted`
+                              : `₹${fee} Wasdo fee due weekly`}
                     </p>
                   </div>
                 </div>

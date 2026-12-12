@@ -1,24 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Check,
   Copy,
   ExternalLink,
   Lock,
-  Smartphone,
-  Store,
   X,
 } from 'lucide-react';
 import type { PaymentMethodType } from '../types/wasdo';
 import type { PendingBookingDraft } from './CafeDetailBooking';
-import {
-  buildUpiDeepLink,
-  fetchPaymentConfig,
-  normalizeUpiVpa,
-  WASDO_BOOKING_FEE_INR,
-  WASDO_UPI_ID,
-  WASDO_UPI_NUMBER,
-  type PaymentGatewayConfig,
-} from '../lib/payments';
+import { buildUpiDeepLink, normalizeUpiVpa } from '../lib/payments';
 
 export interface CompletedPaymentResult {
   paymentId: string;
@@ -51,36 +41,24 @@ export function RazorpayModal({
   const canPayCafeDirectly = hasCafeUpi || hasCafeBank;
   const cafeUpiTarget = hasCafeUpi ? payout.upiId || '' : '';
 
-  const [gatewayConfig, setGatewayConfig] = useState<PaymentGatewayConfig>({
-    razorpayEnabled: false,
-    keyId: null,
-    bookingFeeInr: WASDO_BOOKING_FEE_INR,
-    wasdoUpiNumber: WASDO_UPI_NUMBER,
-    wasdoUpiId: WASDO_UPI_ID,
-  });
-
-  // Never pay everything into one account: either pay ₹5 Wasdo fee now + pay cafe at counter, OR pay cafe UPI + ₹5 Wasdo UPI separately
-  const [payOption, setPayOption] = useState<'pay_at_cafe' | 'split_direct'>(
-    draft.initialPayOption === 'split_direct' && canPayCafeDirectly
-      ? 'split_direct'
-      : 'pay_at_cafe'
-  );
-  const [splitStep, setSplitStep] = useState<1 | 2>(1);
+  const isPayAtCafe =
+    draft.initialPayOption === 'pay_at_cafe' || !canPayCafeDirectly;
 
   const [cafeUtr, setCafeUtr] = useState('');
-  const [wasdoUtr, setWasdoUtr] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [desktopUpiHint, setDesktopUpiHint] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   const seatSummary = draft.selectedSeats.join(',');
 
+  // Single-step online payment link directly to the gaming cafe for booking + ₹5 Wasdo fee
   const cafeUpiLink = useMemo(() => {
     if (!hasCafeUpi || !cafeUpiTarget) return '';
     return buildUpiDeepLink({
       upiTarget: cafeUpiTarget,
       payeeName: payout.accountHolderName || draft.cafe.name,
-      amountInr: draft.cafePayoutAmount,
+      amountInr: draft.totalAmount,
       note: `Wasdo ${draft.cafe.name} ${seatSummary}`,
     });
   }, [
@@ -88,28 +66,9 @@ export function RazorpayModal({
     cafeUpiTarget,
     payout?.accountHolderName,
     draft.cafe.name,
-    draft.cafePayoutAmount,
+    draft.totalAmount,
     seatSummary,
   ]);
-
-  const wasdoUpiLink = useMemo(() => {
-    return buildUpiDeepLink({
-      upiTarget: gatewayConfig.wasdoUpiId || WASDO_UPI_ID,
-      payeeName: 'Wasdo Booking Fee',
-      amountInr: draft.platformFee,
-      note: `Wasdo Booking Fee ${seatSummary}`,
-    });
-  }, [gatewayConfig.wasdoUpiId, draft.platformFee, seatSummary]);
-
-  useEffect(() => {
-    let active = true;
-    fetchPaymentConfig().then((cfg) => {
-      if (active) setGatewayConfig(cfg);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const handleCopy = async (key: string, value: string) => {
     try {
@@ -123,61 +82,24 @@ export function RazorpayModal({
     }
   };
 
-  const handleConfirmPayAtCafe = async () => {
-    const cleanedWasdoUtr = wasdoUtr.trim();
-    if (!UTR_REGEX.test(cleanedWasdoUtr)) {
-      setError(
-        `Tap the UPI link to pay ₹${draft.platformFee} to ${gatewayConfig.wasdoUpiId}, then enter the 12-digit UTR / Reference ID.`
+  const handleUpiLinkClick = (targetUpiId: string, amountInr: number) => {
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (!isMobile) {
+      setDesktopUpiHint(
+        `UPI app links only open on mobile phones (Android/iPhone). On a laptop, send ₹${amountInr}.00 to ${targetUpiId} from your phone's UPI app and enter the UTR below.`
       );
-      return;
-    }
-
-    setError('');
-    setSubmitting(true);
-    try {
-      await onPaymentSuccess({
-        paymentId: `FEE-${cleanedWasdoUtr}`,
-        paymentMode: 'pay_at_cafe',
-        paymentMethod: 'upi',
-        paymentDetail: `Pay at Cafe (₹${draft.platformFee} Booking Fee via UPI Link)`,
-        amountPaidNow: draft.platformFee,
-        balanceDueAtCafe: draft.cafePayoutAmount,
-        platformFeeUtr: cleanedWasdoUtr,
-      });
-    } finally {
-      setSubmitting(false);
+    } else {
+      setDesktopUpiHint(null);
     }
   };
 
-  const handleNextSplitStep = () => {
-    const cleaned = cafeUtr.trim();
-    if (!UTR_REGEX.test(cleaned)) {
-      setError(
-        `Tap the UPI link to pay ₹${draft.cafePayoutAmount} to ${draft.cafe.name}, then enter the UTR / Reference ID.`
-      );
-      return;
-    }
-    setError('');
-    setSplitStep(2);
-  };
-
-  const handleConfirmSplitDirect = async () => {
+  const handleConfirmDirectOnline = async () => {
     const cleanedCafeUtr = cafeUtr.trim();
-    const cleanedWasdoUtr = wasdoUtr.trim();
     if (!UTR_REGEX.test(cleanedCafeUtr)) {
-      setError('Cafe payment UTR is missing. Please complete Step 1.');
-      setSplitStep(1);
-      return;
-    }
-    if (!UTR_REGEX.test(cleanedWasdoUtr)) {
       setError(
-        `Tap the UPI link to pay ₹${draft.platformFee} to ${gatewayConfig.wasdoUpiId}, then enter the UTR / Reference ID.`
-      );
-      return;
-    }
-    if (cleanedCafeUtr.toLowerCase() === cleanedWasdoUtr.toLowerCase()) {
-      setError(
-        `The ₹${draft.platformFee} Wasdo booking fee must be a separate UPI transfer to ${gatewayConfig.wasdoUpiId}.`
+        `Pay ₹${draft.totalAmount}.00 to ${draft.cafe.name}, then enter your 12-digit UTR / UPI Reference ID.`
       );
       return;
     }
@@ -190,19 +112,33 @@ export function RazorpayModal({
         paymentMode: 'direct_upi',
         paymentMethod: 'upi',
         paymentDetail: hasCafeUpi
-          ? `Separate UPI Links (${normalizeUpiVpa(cafeUpiTarget)} + Wasdo ${gatewayConfig.wasdoUpiId})`
-          : `Cafe Bank Transfer + Wasdo UPI (${gatewayConfig.wasdoUpiId})`,
+          ? `Direct UPI to ${draft.cafe.name} (${normalizeUpiVpa(cafeUpiTarget)})`
+          : `Bank Transfer to ${draft.cafe.name}`,
         amountPaidNow: draft.totalAmount,
         balanceDueAtCafe: 0,
         cafePaymentUtr: cleanedCafeUtr,
-        platformFeeUtr: cleanedWasdoUtr,
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const isPayAtCafe = payOption === 'pay_at_cafe';
+  const handleConfirmPayAtCafe = async () => {
+    setError('');
+    setSubmitting(true);
+    try {
+      await onPaymentSuccess({
+        paymentId: `CAFE-${Date.now().toString().slice(-8)}`,
+        paymentMode: 'pay_at_cafe',
+        paymentMethod: 'upi',
+        paymentDetail: `Pay ₹${draft.totalAmount} at ${draft.cafe.name} Counter`,
+        amountPaidNow: draft.platformFee,
+        balanceDueAtCafe: draft.totalAmount,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div
@@ -217,8 +153,8 @@ export function RazorpayModal({
           <div className="min-w-0">
             <p className="text-[11px] text-[#9CA3AF] truncate">
               {isPayAtCafe
-                ? `₹${draft.platformFee} Wasdo Booking Fee · Pay Cafe Later`
-                : 'Separate UPI Links (Cafe + ₹5 Wasdo Fee)'}
+                ? 'Pay at Cafe Counter'
+                : `Single Payment Directly to ${draft.cafe.name}`}
             </p>
             <h2
               id="wasdo-checkout-title"
@@ -247,428 +183,192 @@ export function RazorpayModal({
               {draft.snacks.length > 0 ? ` + ${draft.snacks.length} snacks` : ''}
             </p>
             <p className="font-mono text-lg font-bold text-[#111827] tabular-nums shrink-0">
-              {isPayAtCafe
-                ? `₹${draft.platformFee} now`
-                : `₹${draft.totalAmount}`}
+              {isPayAtCafe ? '₹0 now' : `₹${draft.totalAmount}`}
             </p>
           </div>
 
-          {isPayAtCafe ? (
-            <div className="flex items-center justify-between text-[11px] text-[#6B7280] tabular-nums gap-2">
-              <span className="truncate">
-                Wasdo online fee:{' '}
-                <strong className="text-[#111827]">₹{draft.platformFee}</strong>
-              </span>
-              <span className="shrink-0">
-                Pay at {draft.cafe.name}:{' '}
-                <strong className="text-[#111827]">
-                  ₹{draft.cafePayoutAmount}
-                </strong>
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between text-[11px] text-[#6B7280] tabular-nums gap-2">
-              <span>
-                To {draft.cafe.name}:{' '}
-                <strong className="text-[#111827]">
-                  ₹{draft.cafePayoutAmount}
-                </strong>
-              </span>
-              <span className="shrink-0">
-                To Wasdo:{' '}
-                <strong className="text-[#111827]">₹{draft.platformFee}</strong>
-              </span>
-            </div>
-          )}
+          <div className="flex items-center justify-between text-[11px] text-[#6B7280] tabular-nums gap-2">
+            <span>
+              Stations &amp; Snacks:{' '}
+              <strong className="text-[#111827]">
+                ₹{draft.cafePayoutAmount}
+              </strong>
+            </span>
+            <span className="shrink-0">
+              Wasdo Fee:{' '}
+              <strong className="text-[#111827]">₹{draft.platformFee}</strong>
+            </span>
+          </div>
         </div>
 
         {/* Scrollable Body */}
         <div className="p-5 space-y-4 overflow-y-auto">
-          {/* Payment Mode Selector (Never collects everything into a single account) */}
-          {canPayCafeDirectly && (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPayOption('pay_at_cafe');
-                  setError('');
-                }}
-                disabled={submitting}
-                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-50 ${
-                  isPayAtCafe
-                    ? 'bg-[#111827] text-white border-[#111827]'
-                    : 'bg-[#F8F9FA] text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Store className="w-3.5 h-3.5 shrink-0" />
-                  <span>Pay at Cafe</span>
-                </div>
-                <p
-                  className={`text-[11px] mt-1 font-mono tabular-nums ${
-                    isPayAtCafe ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
-                  }`}
-                >
-                  ₹{draft.platformFee} now · ₹{draft.cafePayoutAmount} at cafe
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPayOption('split_direct');
-                  setSplitStep(1);
-                  setError('');
-                }}
-                disabled={submitting}
-                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-50 ${
-                  !isPayAtCafe
-                    ? 'bg-[#111827] text-white border-[#111827]'
-                    : 'bg-[#F8F9FA] text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Smartphone className="w-3.5 h-3.5 shrink-0" />
-                  <span>2 Separate UPIs</span>
-                </div>
-                <p
-                  className={`text-[11px] mt-1 font-mono tabular-nums ${
-                    !isPayAtCafe ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
-                  }`}
-                >
-                  ₹{draft.cafePayoutAmount} cafe + ₹{draft.platformFee} Wasdo
-                </p>
-              </button>
-            </div>
-          )}
-
-          {/* MODE 1: PAY AT CAFE (₹5 Wasdo Fee via Direct UPI Link + Cafe Amount at Counter) */}
-          {isPayAtCafe ? (
+          {/* MODE 1: SINGLE-STEP ONLINE PAYMENT TO CAFE (Booking + ₹5 Fee) */}
+          {!isPayAtCafe && canPayCafeDirectly ? (
             <div className="space-y-4">
-              <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-3">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div>
-                    <p className="text-xs text-[#6B7280]">
-                      Step 1 · Wasdo Online Booking Fee
-                    </p>
-                    <p className="text-sm font-semibold text-[#111827] mt-0.5">
-                      Fixed set amount · Pay via UPI Link
-                    </p>
+              {hasCafeUpi ? (
+                <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-3">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs text-[#6B7280]">
+                        Pay directly to {draft.cafe.name}
+                      </p>
+                      <p className="text-sm font-semibold text-[#111827] mt-0.5 truncate">
+                        {payout.accountHolderName || draft.cafe.name}
+                      </p>
+                    </div>
+                    <span className="font-mono text-xl font-bold text-[#111827] tabular-nums shrink-0">
+                      ₹{draft.totalAmount}.00
+                    </span>
                   </div>
-                  <span className="font-mono text-xl font-bold text-[#111827] tabular-nums">
-                    ₹{draft.platformFee}.00
-                  </span>
-                </div>
 
-                <a
-                  href={wasdoUpiLink}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 tabular-nums"
-                >
-                  <ExternalLink className="w-4 h-4 shrink-0" />
-                  <span>Pay ₹{draft.platformFee}.00 via UPI App</span>
-                </a>
-
-                <div className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-white border border-[#E5E7EB] rounded-xl text-xs">
-                  <span className="text-[#6B7280] truncate">
-                    Wasdo UPI:{' '}
-                    <strong className="font-mono text-[#111827]">
-                      {gatewayConfig.wasdoUpiId}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
+                  <a
+                    href={cafeUpiLink}
+                    target="_top"
                     onClick={() =>
-                      handleCopy('wasdo-upi', gatewayConfig.wasdoUpiId)
+                      handleUpiLinkClick(
+                        normalizeUpiVpa(cafeUpiTarget),
+                        draft.totalAmount
+                      )
                     }
-                    className="inline-flex items-center gap-1 font-medium text-[#111827] hover:text-[#4B5563] shrink-0 cursor-pointer"
+                    className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 tabular-nums"
                   >
-                    {copiedKey === 'wasdo-upi' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                    <ExternalLink className="w-4 h-4 shrink-0" />
+                    <span>Pay ₹{draft.totalAmount}.00 via UPI App</span>
+                  </a>
 
-                <p className="text-[11px] text-[#6B7280] tabular-nums">
-                  Pay the remaining{' '}
-                  <strong className="text-[#111827]">
-                    ₹{draft.cafePayoutAmount}
-                  </strong>{' '}
-                  directly at {draft.cafe.name} when you check in.
-                </p>
-              </div>
+                  {desktopUpiHint && (
+                    <p className="text-[11px] text-[#374151] bg-white border border-[#E5E7EB] rounded-xl p-2.5 leading-relaxed">
+                      {desktopUpiHint}
+                    </p>
+                  )}
+
+                  <div className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-white border border-[#E5E7EB] rounded-xl text-xs">
+                    <span className="text-[#6B7280] truncate">
+                      Cafe UPI:{' '}
+                      <strong className="font-mono text-[#111827]">
+                        {normalizeUpiVpa(cafeUpiTarget)}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy('cafe-upi', cafeUpiTarget)}
+                      className="inline-flex items-center gap-1 font-medium text-[#111827] hover:text-[#4B5563] shrink-0 cursor-pointer"
+                    >
+                      {copiedKey === 'cafe-upi' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-[#6B7280] tabular-nums">
+                    Includes ₹{draft.cafePayoutAmount} booking + ₹
+                    {draft.platformFee} Wasdo fee in a single transfer.
+                  </p>
+                </div>
+              ) : hasCafeBank && payout?.bankAccountNumber ? (
+                <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-2.5 text-xs">
+                  <p className="text-sm font-semibold text-[#111827] tabular-nums">
+                    Transfer ₹{draft.totalAmount} to {draft.cafe.name}
+                  </p>
+                  <div className="space-y-1.5 bg-white border border-[#E5E7EB] rounded-xl p-3">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#6B7280]">Account Holder</span>
+                      <span className="font-medium text-[#111827]">
+                        {payout.accountHolderName}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2 items-center">
+                      <span className="text-[#6B7280]">Account No.</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopy(
+                            'bank-acct',
+                            payout.bankAccountNumber || ''
+                          )
+                        }
+                        className="font-mono font-semibold text-[#111827] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>{payout.bankAccountNumber}</span>
+                        {copiedKey === 'bank-acct' ? (
+                          <Check className="w-3 h-3" />
+                        ) : (
+                          <Copy className="w-3 h-3 text-[#6B7280]" />
+                        )}
+                      </button>
+                    </div>
+                    <div className="flex justify-between gap-2 items-center">
+                      <span className="text-[#6B7280]">IFSC Code</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopy('bank-ifsc', payout.ifscCode || '')
+                        }
+                        className="font-mono font-semibold text-[#111827] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>{payout.ifscCode}</span>
+                        {copiedKey === 'bank-ifsc' ? (
+                          <Check className="w-3 h-3" />
+                        ) : (
+                          <Copy className="w-3 h-3 text-[#6B7280]" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
 
               <div>
                 <label
-                  htmlFor="wasdo-fee-utr"
+                  htmlFor="cafe-utr-input"
                   className="block text-xs font-medium text-[#374151] mb-1"
                 >
-                  ₹{draft.platformFee} Booking Fee UTR / UPI Reference *
+                  UTR / UPI Reference ID *
                 </label>
                 <input
-                  id="wasdo-fee-utr"
+                  id="cafe-utr-input"
                   type="text"
-                  value={wasdoUtr}
+                  value={cafeUtr}
                   onChange={(e) => {
-                    setWasdoUtr(e.target.value);
+                    setCafeUtr(e.target.value);
                     if (error) setError('');
                   }}
-                  placeholder={`Enter 12-digit UTR after paying ₹${draft.platformFee}`}
+                  placeholder={`Enter 12-digit UTR after paying ₹${draft.totalAmount}`}
                   className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
                 />
               </div>
             </div>
           ) : (
-            /* MODE 2: TWO SEPARATE UPI LINKS (Step 1: Cafe Account, Step 2: ₹5 Wasdo Account) */
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSplitStep(1);
-                    setError('');
-                  }}
-                  className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                    splitStep === 1
-                      ? 'bg-[#111827] text-white border-[#111827]'
-                      : 'bg-[#F8F9FA] text-[#111827] border-[#E5E7EB]'
-                  }`}
-                >
-                  <p className="text-[11px] opacity-80">Step 1 of 2</p>
-                  <p className="text-xs font-semibold mt-0.5 tabular-nums">
-                    Cafe · ₹{draft.cafePayoutAmount}
+            /* MODE 2: PAY AT CAFE COUNTER (₹0 online, ₹totalAmount at counter) */
+            <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <p className="text-xs text-[#6B7280]">Pay at Counter</p>
+                  <p className="text-sm font-semibold text-[#111827] mt-0.5">
+                    Reserve seats with ₹0 online
                   </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (UTR_REGEX.test(cafeUtr.trim())) {
-                      setSplitStep(2);
-                      setError('');
-                    }
-                  }}
-                  className={`p-2.5 rounded-xl border text-left transition-colors ${
-                    splitStep === 2
-                      ? 'bg-[#111827] text-white border-[#111827] cursor-pointer'
-                      : 'bg-[#F8F9FA] text-[#6B7280] border-[#E5E7EB] cursor-default'
-                  }`}
-                >
-                  <p className="text-[11px] opacity-80">Step 2 of 2</p>
-                  <p className="text-xs font-semibold mt-0.5 tabular-nums">
-                    Wasdo Fee · ₹{draft.platformFee}
-                  </p>
-                </button>
+                </div>
+                <span className="font-mono text-xl font-bold text-[#111827] tabular-nums">
+                  ₹{draft.totalAmount}
+                </span>
               </div>
-
-              {splitStep === 1 ? (
-                <div className="space-y-4">
-                  {hasCafeUpi ? (
-                    <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-3">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-xs text-[#6B7280]">
-                            Direct to {draft.cafe.name}
-                          </p>
-                          <p className="text-sm font-semibold text-[#111827] mt-0.5 truncate">
-                            {payout.accountHolderName || draft.cafe.name}
-                          </p>
-                        </div>
-                        <span className="font-mono text-xl font-bold text-[#111827] tabular-nums shrink-0">
-                          ₹{draft.cafePayoutAmount}.00
-                        </span>
-                      </div>
-
-                      <a
-                        href={cafeUpiLink}
-                        className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 tabular-nums"
-                      >
-                        <ExternalLink className="w-4 h-4 shrink-0" />
-                        <span>
-                          Pay ₹{draft.cafePayoutAmount}.00 to Cafe via UPI
-                        </span>
-                      </a>
-
-                      <div className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-white border border-[#E5E7EB] rounded-xl text-xs">
-                        <span className="text-[#6B7280] truncate">
-                          Cafe UPI:{' '}
-                          <strong className="font-mono text-[#111827]">
-                            {normalizeUpiVpa(cafeUpiTarget)}
-                          </strong>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy('cafe-upi', cafeUpiTarget)}
-                          className="inline-flex items-center gap-1 font-medium text-[#111827] hover:text-[#4B5563] shrink-0 cursor-pointer"
-                        >
-                          {copiedKey === 'cafe-upi' ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  ) : hasCafeBank && payout?.bankAccountNumber ? (
-                    <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-2.5 text-xs">
-                      <p className="text-sm font-semibold text-[#111827] tabular-nums">
-                        Transfer ₹{draft.cafePayoutAmount} to Cafe Bank Account
-                      </p>
-                      <div className="space-y-1.5 bg-white border border-[#E5E7EB] rounded-xl p-3">
-                        <div className="flex justify-between gap-2">
-                          <span className="text-[#6B7280]">Account Holder</span>
-                          <span className="font-medium text-[#111827]">
-                            {payout.accountHolderName}
-                          </span>
-                        </div>
-                        <div className="flex justify-between gap-2 items-center">
-                          <span className="text-[#6B7280]">Account No.</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleCopy(
-                                'bank-acct',
-                                payout.bankAccountNumber || ''
-                              )
-                            }
-                            className="font-mono font-semibold text-[#111827] inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <span>{payout.bankAccountNumber}</span>
-                            {copiedKey === 'bank-acct' ? (
-                              <Check className="w-3 h-3" />
-                            ) : (
-                              <Copy className="w-3 h-3 text-[#6B7280]" />
-                            )}
-                          </button>
-                        </div>
-                        <div className="flex justify-between gap-2 items-center">
-                          <span className="text-[#6B7280]">IFSC Code</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleCopy('bank-ifsc', payout.ifscCode || '')
-                            }
-                            className="font-mono font-semibold text-[#111827] inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <span>{payout.ifscCode}</span>
-                            {copiedKey === 'bank-ifsc' ? (
-                              <Check className="w-3 h-3" />
-                            ) : (
-                              <Copy className="w-3 h-3 text-[#6B7280]" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div>
-                    <label
-                      htmlFor="cafe-utr-input"
-                      className="block text-xs font-medium text-[#374151] mb-1"
-                    >
-                      Cafe Payment UTR / UPI Reference *
-                    </label>
-                    <input
-                      id="cafe-utr-input"
-                      type="text"
-                      value={cafeUtr}
-                      onChange={(e) => {
-                        setCafeUtr(e.target.value);
-                        if (error) setError('');
-                      }}
-                      placeholder={`Enter 12-digit UTR after paying ₹${draft.cafePayoutAmount} to cafe`}
-                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <div>
-                        <p className="text-xs text-[#6B7280]">
-                          Step 2 · Wasdo Online Booking Fee
-                        </p>
-                        <p className="text-sm font-semibold text-[#111827] mt-0.5">
-                          Fixed set amount · Pay via UPI Link
-                        </p>
-                      </div>
-                      <span className="font-mono text-xl font-bold text-[#111827] tabular-nums">
-                        ₹{draft.platformFee}.00
-                      </span>
-                    </div>
-
-                    <a
-                      href={wasdoUpiLink}
-                      className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 tabular-nums"
-                    >
-                      <ExternalLink className="w-4 h-4 shrink-0" />
-                      <span>Pay ₹{draft.platformFee}.00 Wasdo Fee via UPI</span>
-                    </a>
-
-                    <div className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-white border border-[#E5E7EB] rounded-xl text-xs">
-                      <span className="text-[#6B7280] truncate">
-                        Wasdo UPI:{' '}
-                        <strong className="font-mono text-[#111827]">
-                          {gatewayConfig.wasdoUpiId}
-                        </strong>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopy('wasdo-upi', gatewayConfig.wasdoUpiId)
-                        }
-                        className="inline-flex items-center gap-1 font-medium text-[#111827] hover:text-[#4B5563] shrink-0 cursor-pointer"
-                      >
-                        {copiedKey === 'wasdo-upi' ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="wasdo-utr-input"
-                      className="block text-xs font-medium text-[#374151] mb-1"
-                    >
-                      ₹{draft.platformFee} Wasdo Fee UTR / UPI Reference *
-                    </label>
-                    <input
-                      id="wasdo-utr-input"
-                      type="text"
-                      value={wasdoUtr}
-                      onChange={(e) => {
-                        setWasdoUtr(e.target.value);
-                        if (error) setError('');
-                      }}
-                      placeholder={`Enter 12-digit UTR after paying ₹${draft.platformFee}`}
-                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
-                    />
-                  </div>
-                </div>
-              )}
+              <p className="text-xs text-[#4B5563] leading-relaxed tabular-nums">
+                Pay the full{' '}
+                <strong className="text-[#111827]">
+                  ₹{draft.totalAmount}
+                </strong>{' '}
+                (₹{draft.cafePayoutAmount} stations/snacks + ₹{draft.platformFee}{' '}
+                Wasdo fee) directly at {draft.cafe.name} when you arrive.
+              </p>
             </div>
           )}
 
@@ -690,28 +390,18 @@ export function RazorpayModal({
             >
               {submitting
                 ? 'Confirming Reservation...'
-                : `Confirm ₹${draft.platformFee} Fee & Lock Seats`}
-            </button>
-          ) : splitStep === 1 ? (
-            <button
-              type="button"
-              onClick={handleNextSplitStep}
-              disabled={!canPayCafeDirectly}
-              className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer disabled:opacity-50 tabular-nums"
-            >
-              I&apos;ve Paid ₹{draft.cafePayoutAmount} to Cafe → Pay ₹
-              {draft.platformFee} Wasdo Fee
+                : `Confirm & Lock Seats (Pay ₹${draft.totalAmount} at Cafe)`}
             </button>
           ) : (
             <button
               type="button"
-              onClick={handleConfirmSplitDirect}
-              disabled={submitting}
+              onClick={handleConfirmDirectOnline}
+              disabled={submitting || !canPayCafeDirectly}
               className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer disabled:opacity-60 tabular-nums"
             >
               {submitting
                 ? 'Issuing Pass...'
-                : `Confirm ₹${draft.platformFee} Fee & Issue Pass`}
+                : `Confirm ₹${draft.totalAmount} Paid & Issue Pass`}
             </button>
           )}
 
@@ -719,8 +409,8 @@ export function RazorpayModal({
             <Lock className="w-3 h-3" aria-hidden="true" />
             <span>
               {isPayAtCafe
-                ? `Set ₹${draft.platformFee} UPI link locks seats · Pay ₹${draft.cafePayoutAmount} at cafe`
-                : 'Separate UPI links · Cafe & Wasdo receive their own share directly'}
+                ? `Seats reserved instantly · Pay ₹${draft.totalAmount} at ${draft.cafe.name}`
+                : `1-step payment directly to ${draft.cafe.name} · Includes ₹${draft.platformFee} Wasdo fee`}
             </span>
           </p>
         </div>

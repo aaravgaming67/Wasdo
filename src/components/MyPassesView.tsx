@@ -150,6 +150,11 @@ export function MyPassesView({
                               : `Pay ₹${booking.balanceDueAtCafe} at cafe`}
                         </p>
                       )}
+                    {booking.paymentMode !== 'pay_at_cafe' && (
+                      <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
+                        Paid online to cafe
+                      </p>
+                    )}
                   </div>
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111827]">
                     <QrCode className="w-3.5 h-3.5" />

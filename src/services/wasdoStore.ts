@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   limit,
@@ -30,10 +31,12 @@ import type {
   Booking,
   BookingStatus,
   Cafe,
+  CafeReview,
   SeatLock,
   SnackOrderStatus,
   UserRole,
   UserSession,
+  WeeklySettlement,
 } from '../types/wasdo';
 
 const PREFERRED_ROLE_KEY = 'wasdo_preferred_role';
@@ -491,6 +494,20 @@ export async function updateCafeInCloud(cafe: Cafe): Promise<Cafe> {
   return cafe;
 }
 
+export async function deleteCafeInCloud(cafeId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to delete your cafe.');
+  }
+
+  const path = `cafes/${cafeId}`;
+  try {
+    await deleteDoc(doc(db, 'cafes', cafeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 // =============================================================================
 // Bookings & Zero-PII SeatLocks (Live Cloud Firestore Sync)
 // =============================================================================
@@ -883,5 +900,247 @@ export async function updateCafeBalanceSettled(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `bookings/${bookingId}`);
+  }
+}
+
+// =============================================================================
+// Cafe Reviews & Ratings (1 Rating per Gamer per Cafe)
+// =============================================================================
+
+function mapDocToCafeReview(
+  docId: string,
+  raw: Record<string, unknown>
+): CafeReview {
+  return {
+    id: typeof raw.id === 'string' ? raw.id : docId,
+    cafeId: typeof raw.cafeId === 'string' ? raw.cafeId : '',
+    userId: typeof raw.userId === 'string' ? raw.userId : '',
+    userName: typeof raw.userName === 'string' ? raw.userName : 'Gamer',
+    rating: Math.max(1, Math.min(5, Math.round(Number(raw.rating) || 5))),
+    comment: typeof raw.comment === 'string' ? raw.comment : undefined,
+    createdAt: timestampToIso(raw.createdAt),
+    updatedAt: timestampToIso(raw.updatedAt),
+  };
+}
+
+export function subscribeCafeReviews(
+  onData: (reviews: CafeReview[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'cafeReviews'), limit(500));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) =>
+          mapDocToCafeReview(d.id, d.data() as Record<string, unknown>)
+        )
+        .sort(
+          (a, b) =>
+            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        );
+      onData(list);
+    },
+    (error) => {
+      console.warn('Cafe reviews listener unavailable:', error);
+      onData([]);
+    }
+  );
+}
+
+export async function upsertCafeReview(params: {
+  cafeId: string;
+  userName: string;
+  rating: number;
+  comment?: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to rate a cafe.');
+  }
+
+  const safeCafeId = clampString(params.cafeId, 128).replace(/[^a-zA-Z0-9_-]/g, '');
+  const reviewId = `${safeCafeId}__${uid}`;
+  const reviewRef = doc(db, 'cafeReviews', reviewId);
+  const safeRating = Math.max(1, Math.min(5, Math.round(params.rating)));
+  const safeUserName = clampString(params.userName, 120) || 'Gamer';
+  const safeComment = params.comment ? clampString(params.comment, 400) : '';
+
+  try {
+    const existingSnap = await getDoc(reviewRef);
+    if (existingSnap.exists()) {
+      await updateDoc(
+        reviewRef,
+        stripUndefinedFields({
+          userName: safeUserName,
+          rating: safeRating,
+          comment: safeComment || undefined,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      await setDoc(
+        reviewRef,
+        stripUndefinedFields({
+          id: reviewId,
+          cafeId: safeCafeId,
+          userId: uid,
+          userName: safeUserName,
+          rating: safeRating,
+          comment: safeComment || undefined,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code.includes('permission-denied')) {
+      throw new Error(
+        'Ratings permission denied. Please publish the latest firestore.rules in Firebase Console.'
+      );
+    }
+    handleFirestoreError(error, OperationType.WRITE, `cafeReviews/${reviewId}`);
+  }
+}
+
+// =============================================================================
+// Weekly Wasdo ₹5/Sale Settlements (Cafe Owner -> Wasdo)
+// =============================================================================
+
+function mapDocToWeeklySettlement(
+  docId: string,
+  raw: Record<string, unknown>
+): WeeklySettlement {
+  return {
+    id: typeof raw.id === 'string' ? raw.id : docId,
+    cafeId: typeof raw.cafeId === 'string' ? raw.cafeId : '',
+    cafeOwnerId: typeof raw.cafeOwnerId === 'string' ? raw.cafeOwnerId : '',
+    cafeName: typeof raw.cafeName === 'string' ? raw.cafeName : 'Gaming Cafe',
+    weekKey: typeof raw.weekKey === 'string' ? raw.weekKey : '',
+    ordersCount: Math.max(1, Math.round(Number(raw.ordersCount) || 1)),
+    feeAmount: Math.max(5, Math.round(Number(raw.feeAmount) || 5)),
+    utr: typeof raw.utr === 'string' ? raw.utr : '',
+    status: raw.status === 'verified' ? 'verified' : 'submitted',
+    createdAt: timestampToIso(raw.createdAt),
+    updatedAt: timestampToIso(raw.updatedAt),
+  };
+}
+
+export function subscribeOwnerWeeklySettlements(
+  uid: string,
+  onData: (settlements: WeeklySettlement[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'weeklySettlements'),
+    where('cafeOwnerId', '==', uid),
+    limit(150)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) =>
+          mapDocToWeeklySettlement(d.id, d.data() as Record<string, unknown>)
+        )
+        .sort((a, b) => b.weekKey.localeCompare(a.weekKey));
+      onData(list);
+    },
+    (error) => {
+      console.warn('Owner weekly settlements listener unavailable:', error);
+      onData([]);
+    }
+  );
+}
+
+export function subscribeAdminWeeklySettlements(
+  onData: (settlements: WeeklySettlement[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'weeklySettlements'), limit(250));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) =>
+          mapDocToWeeklySettlement(d.id, d.data() as Record<string, unknown>)
+        )
+        .sort((a, b) => b.weekKey.localeCompare(a.weekKey));
+      onData(list);
+    },
+    (error) => {
+      console.warn('Admin weekly settlements listener unavailable:', error);
+      onData([]);
+    }
+  );
+}
+
+export async function upsertWeeklySettlement(params: {
+  cafeId: string;
+  cafeOwnerId: string;
+  cafeName: string;
+  weekKey: string;
+  ordersCount: number;
+  utr: string;
+  status?: 'submitted' | 'verified';
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to record weekly settlement.');
+  }
+
+  const safeCafeId = clampString(params.cafeId, 128).replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeWeekKey = clampString(params.weekKey, 10);
+  const settlementId = `${safeCafeId}__${safeWeekKey}`;
+  const ref = doc(db, 'weeklySettlements', settlementId);
+  const safeOrdersCount = Math.max(1, Math.min(10000, Math.round(params.ordersCount)));
+  const safeFeeAmount = safeOrdersCount * 5;
+  const safeUtr = clampString(params.utr, 64) || 'CONFIRMED';
+  const nextStatus = params.status === 'verified' ? 'verified' : 'submitted';
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        ordersCount: safeOrdersCount,
+        feeAmount: safeFeeAmount,
+        utr: safeUtr,
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: settlementId,
+        cafeId: safeCafeId,
+        cafeOwnerId: clampString(params.cafeOwnerId, 128),
+        cafeName: clampString(params.cafeName, 120) || 'Gaming Cafe',
+        weekKey: safeWeekKey,
+        ordersCount: safeOrdersCount,
+        feeAmount: safeFeeAmount,
+        utr: safeUtr,
+        status: nextStatus,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code.includes('permission-denied')) {
+      throw new Error(
+        'Weekly settlement permission denied. Please publish the latest firestore.rules in Firebase Console.'
+      );
+    }
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `weeklySettlements/${settlementId}`
+    );
   }
 }
