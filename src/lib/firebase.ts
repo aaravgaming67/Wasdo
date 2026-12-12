@@ -6,18 +6,21 @@ import {
   getFirestore,
   type Firestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 
-export { firebaseConfig };
+export const firebaseConfig = {
+  apiKey: 'AIzaSyCWmnGlo3wFJ7-H3WLOKoJKK4A295QXITg',
+  authDomain: 'wasdo-ff2b2.firebaseapp.com',
+  projectId: 'wasdo-ff2b2',
+  storageBucket: 'wasdo-ff2b2.firebasestorage.app',
+  messagingSenderId: '820838137311',
+  appId: '1:820838137311:web:97b7202b9d56e2858f986a',
+  measurementId: 'G-Y0Q3YX8WYF',
+};
 
 export const app: FirebaseApp =
   getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-export const db: Firestore = getFirestore(
-  app,
-  firebaseConfig.firestoreDatabaseId
-);
-
+export const db: Firestore = getFirestore(app);
 export const auth: Auth = getAuth(app);
 
 export const googleProvider = new GoogleAuthProvider();
