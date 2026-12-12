@@ -1,0 +1,1059 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Gamepad2,
+  Minus,
+  Monitor,
+  Plus,
+  UtensilsCrossed,
+} from 'lucide-react';
+import type {
+  Booking,
+  Cafe,
+  CartSnackItem,
+  UserSession,
+} from '../types/wasdo';
+import { CafeImage } from './CafeImage';
+
+export interface PendingBookingDraft {
+  cafe: Cafe;
+  stationType: 'pc' | 'console' | 'mixed';
+  stationLabel: string;
+  selectedSeats: string[];
+  hourlyRate: number;
+  quantity: number;
+  date: string;
+  timeSlot: string;
+  durationHours: number;
+  gamerName: string;
+  gamerPhone: string;
+  snacks: CartSnackItem[];
+  stationSubtotal: number;
+  snacksSubtotal: number;
+  totalAmount: number;
+}
+
+interface FloorStation {
+  code: string;
+  type: 'pc' | 'console';
+  label: string;
+  pricePerHour: number;
+  consoleId?: string;
+}
+
+interface CafeDetailBookingProps {
+  cafe: Cafe;
+  bookings: Booking[];
+  currentUser: UserSession;
+  onBack: () => void;
+  onProceedToCheckout: (draft: PendingBookingDraft) => void;
+}
+
+const TIME_SLOTS = [
+  '10:00 AM',
+  '11:00 AM',
+  '12:00 PM',
+  '01:00 PM',
+  '02:00 PM',
+  '03:00 PM',
+  '04:00 PM',
+  '05:00 PM',
+  '06:00 PM',
+  '07:00 PM',
+  '08:00 PM',
+  '09:00 PM',
+  '10:00 PM',
+];
+
+const DURATIONS = [1, 2, 3, 4, 5];
+
+function getUpcomingDays(count = 7) {
+  const days: { iso: string; dayShort: string; dateNum: string; monthShort: string }[] = [];
+  const base = new Date();
+  for (let i = 0; i < count; i++) {
+    const d = new Date(base);
+    d.setDate(base.getDate() + i);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')}`;
+    const dayShort = i === 0 ? 'Today' : d.toLocaleDateString('en-IN', { weekday: 'short' });
+    const dateNum = String(d.getDate());
+    const monthShort = d.toLocaleDateString('en-IN', { month: 'short' });
+    days.push({ iso, dayShort, dateNum, monthShort });
+  }
+  return days;
+}
+
+function getConsolePrefix(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.includes('ps5') || lower.includes('playstation 5')) return 'PS5';
+  if (lower.includes('ps4') || lower.includes('playstation 4')) return 'PS4';
+  if (lower.includes('xbox')) return 'XBX';
+  if (lower.includes('switch') || lower.includes('nintendo')) return 'NSW';
+  const letters = name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return letters.slice(0, 3) || 'CON';
+}
+
+/** Deterministic seed occupancy so the floor map showcases booked vs available seats realistically */
+function isBaselineBooked(
+  cafeId: string,
+  date: string,
+  slot: string,
+  seatCode: string
+): boolean {
+  const key = `${cafeId}|${date}|${slot}|${seatCode}`;
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) % 997;
+  }
+  const peakSlot =
+    slot === '06:00 PM' || slot === '07:00 PM' || slot === '08:00 PM';
+  return hash % (peakSlot ? 4 : 6) === 0;
+}
+
+export function CafeDetailBooking({
+  cafe,
+  bookings,
+  currentUser,
+  onBack,
+  onProceedToCheckout,
+}: CafeDetailBookingProps) {
+  const upcomingDays = useMemo(() => getUpcomingDays(7), []);
+  const hasConsoles = cafe.hasConsoles && cafe.consoles.length > 0;
+
+  const [step, setStep] = useState<'seats' | 'snacks'>('seats');
+  const [activePhoto, setActivePhoto] = useState<string>(cafe.imageUrl || '');
+  const [selectedDate, setSelectedDate] = useState<string>(upcomingDays[0].iso);
+  const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>('06:00 PM');
+  const [durationHours, setDurationHours] = useState<number>(2);
+  const [selectedSeatCodes, setSelectedSeatCodes] = useState<string[]>([]);
+
+  const [snackQuantities, setSnackQuantities] = useState<Record<string, number>>({});
+  const [gamerName, setGamerName] = useState<string>(currentUser.name || '');
+  const [gamerPhone, setGamerPhone] = useState<string>(currentUser.phone || '');
+  const [formError, setFormError] = useState<string>('');
+
+  const allPhotos = useMemo(() => {
+    const list: string[] = [];
+    if (cafe.imageUrl) list.push(cafe.imageUrl);
+    if (cafe.galleryImages) {
+      for (const img of cafe.galleryImages) {
+        if (img && !list.includes(img)) list.push(img);
+      }
+    }
+    return list;
+  }, [cafe.imageUrl, cafe.galleryImages]);
+
+  // Build PC Zone stations (cap floor map visually cleanly up to 36 while showing full count)
+  const pcStations: FloorStation[] = useMemo(() => {
+    const count = Math.max(1, Math.min(40, cafe.pcSpecs.pcCount));
+    return Array.from({ length: count }, (_, idx) => ({
+      code: `PC-${String(idx + 1).padStart(2, '0')}`,
+      type: 'pc' as const,
+      label: `Gaming PC (${cafe.pcSpecs.gpu} · ${cafe.pcSpecs.monitorHz}Hz)`,
+      pricePerHour: cafe.hourlyPcPrice,
+    }));
+  }, [cafe]);
+
+  // Build Console Pods grouped by console type (only if cafe has consoles)
+  const consoleGroups = useMemo(() => {
+    if (!hasConsoles) return [];
+    const usedPrefixes = new Map<string, number>();
+
+    return cafe.consoles.map((con) => {
+      const basePrefix = getConsolePrefix(con.name);
+      const seenCount = usedPrefixes.get(basePrefix) || 0;
+      usedPrefixes.set(basePrefix, seenCount + 1);
+      const prefix = seenCount > 0 ? `${basePrefix}${seenCount + 1}` : basePrefix;
+
+      const pods: FloorStation[] = Array.from(
+        { length: Math.max(1, Math.min(16, con.count)) },
+        (_, idx) => ({
+          code: `${prefix}-${String(idx + 1).padStart(2, '0')}`,
+          type: 'console' as const,
+          label: con.name,
+          pricePerHour: con.pricePerHour,
+          consoleId: con.id,
+        })
+      );
+
+      return { console: con, pods };
+    });
+  }, [cafe.consoles, hasConsoles]);
+
+  const stationLookup = useMemo(() => {
+    const map = new Map<string, FloorStation>();
+    for (const s of pcStations) map.set(s.code, s);
+    for (const group of consoleGroups) {
+      for (const pod of group.pods) map.set(pod.code, pod);
+    }
+    return map;
+  }, [pcStations, consoleGroups]);
+
+  // Combine real booked seats + realistic baseline occupancy for current date & slot
+  const occupiedSeats = useMemo(() => {
+    const set = new Set<string>();
+
+    for (const b of bookings) {
+      if (
+        b.cafeId === cafe.id &&
+        b.date === selectedDate &&
+        b.timeSlot === selectedTimeSlot &&
+        b.bookingStatus !== 'cancelled'
+      ) {
+        if (b.selectedSeats && b.selectedSeats.length > 0) {
+          for (const seat of b.selectedSeats) set.add(seat);
+        } else if (b.seatAssigned) {
+          for (const part of b.seatAssigned.split(',')) {
+            set.add(part.trim());
+          }
+        }
+      }
+    }
+
+    for (const code of stationLookup.keys()) {
+      if (isBaselineBooked(cafe.id, selectedDate, selectedTimeSlot, code)) {
+        set.add(code);
+      }
+    }
+    return set;
+  }, [bookings, cafe.id, selectedDate, selectedTimeSlot, stationLookup]);
+
+  const handleDateChange = (iso: string) => {
+    setSelectedDate(iso);
+    setSelectedSeatCodes([]);
+  };
+
+  const handleSlotChange = (slot: string) => {
+    setSelectedTimeSlot(slot);
+    setSelectedSeatCodes([]);
+  };
+
+  const toggleSeat = (code: string) => {
+    if (occupiedSeats.has(code)) return;
+    setSelectedSeatCodes((prev) =>
+      prev.includes(code)
+        ? prev.filter((c) => c !== code)
+        : prev.length < 8
+          ? [...prev, code]
+          : prev
+    );
+  };
+
+  const selectedStations: FloorStation[] = useMemo(
+    () =>
+      selectedSeatCodes
+        .map((code) => stationLookup.get(code))
+        .filter((s): s is FloorStation => Boolean(s)),
+    [selectedSeatCodes, stationLookup]
+  );
+
+  const hourlySum = selectedStations.reduce((sum, s) => sum + s.pricePerHour, 0);
+  const stationSubtotal = hourlySum * durationHours;
+
+  const cartSnacks: CartSnackItem[] = useMemo(() => {
+    return cafe.snacks
+      .filter((s) => s.inStock !== false && (snackQuantities[s.id] || 0) > 0)
+      .map((s) => ({
+        snackId: s.id,
+        name: s.name,
+        price: s.price,
+        quantity: snackQuantities[s.id],
+      }));
+  }, [cafe.snacks, snackQuantities]);
+
+  const snacksSubtotal = cartSnacks.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0
+  );
+  const totalAmount = stationSubtotal + snacksSubtotal;
+
+  const updateSnackQty = (snackId: string, delta: number) => {
+    setSnackQuantities((prev) => {
+      const next = Math.max(0, Math.min(10, (prev[snackId] || 0) + delta));
+      const copy = { ...prev };
+      if (next === 0) {
+        delete copy[snackId];
+      } else {
+        copy[snackId] = next;
+      }
+      return copy;
+    });
+  };
+
+  const buildStationSummaryLabel = (): {
+    stationType: 'pc' | 'console' | 'mixed';
+    stationLabel: string;
+  } => {
+    const hasPc = selectedStations.some((s) => s.type === 'pc');
+    const hasCon = selectedStations.some((s) => s.type === 'console');
+    const uniqueLabels = Array.from(new Set(selectedStations.map((s) => s.label)));
+
+    if (hasPc && hasCon) {
+      return {
+        stationType: 'mixed',
+        stationLabel: uniqueLabels.join(' + '),
+      };
+    }
+    return {
+      stationType: hasCon ? 'console' : 'pc',
+      stationLabel: uniqueLabels.join(' + '),
+    };
+  };
+
+  const handleCheckout = () => {
+    if (selectedStations.length === 0) {
+      setStep('seats');
+      return;
+    }
+    const trimmedName = gamerName.trim();
+    const trimmedPhone = gamerPhone.trim();
+    if (!trimmedName) {
+      setFormError('Please enter your name for the station pass.');
+      return;
+    }
+    if (trimmedPhone.replace(/\D/g, '').length < 10) {
+      setFormError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    setFormError('');
+    const { stationType, stationLabel } = buildStationSummaryLabel();
+
+    onProceedToCheckout({
+      cafe,
+      stationType,
+      stationLabel,
+      selectedSeats: selectedSeatCodes,
+      hourlyRate: Math.round(hourlySum / selectedStations.length),
+      quantity: selectedStations.length,
+      date: selectedDate,
+      timeSlot: selectedTimeSlot,
+      durationHours,
+      gamerName: trimmedName,
+      gamerPhone: trimmedPhone,
+      snacks: cartSnacks,
+      stationSubtotal,
+      snacksSubtotal,
+      totalAmount,
+    });
+  };
+
+  const availableCount = stationLookup.size - occupiedSeats.size;
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-40 md:pb-28">
+      {/* Top Back & Step Switcher Row */}
+      <div className="flex items-center justify-between gap-4">
+        <button
+          type="button"
+          onClick={step === 'snacks' ? () => setStep('seats') : onBack}
+          className="inline-flex items-center gap-2 min-h-[44px] pr-3 text-sm font-medium text-[#4B5563] hover:text-[#111827] transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{step === 'snacks' ? 'Back to seat map' : 'Back to all cafes'}</span>
+        </button>
+
+        {/* Clean 2-step indicator */}
+        <div className="flex items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setStep('seats')}
+            className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
+              step === 'seats'
+                ? 'font-semibold text-[#111827] bg-[#F8F9FA] border border-[#E5E7EB]'
+                : 'text-[#6B7280] hover:text-[#111827]'
+            }`}
+          >
+            1. Seats
+          </button>
+          <span className="text-[#9CA3AF]" aria-hidden="true">
+            /
+          </span>
+          <button
+            type="button"
+            disabled={selectedSeatCodes.length === 0}
+            onClick={() => setStep('snacks')}
+            className={`px-2.5 py-1.5 rounded-lg transition-colors ${
+              step === 'snacks'
+                ? 'font-semibold text-[#111827] bg-[#F8F9FA] border border-[#E5E7EB]'
+                : selectedSeatCodes.length === 0
+                  ? 'text-[#9CA3AF] cursor-not-allowed'
+                  : 'text-[#6B7280] hover:text-[#111827] cursor-pointer'
+            }`}
+          >
+            2. Snacks &amp; Pay
+          </button>
+        </div>
+      </div>
+
+      {/* Cafe Header & Photo Gallery (Compact in step 2, full in step 1) */}
+      {step === 'seats' && (
+        <section className="mt-3 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start pb-7 border-b border-[#E5E7EB]">
+          {/* Photo & Optional Gallery Strip */}
+          <div className="lg:col-span-6 space-y-2.5">
+            <div className="rounded-2xl overflow-hidden border border-[#E5E7EB]">
+              <CafeImage
+                src={activePhoto || cafe.imageUrl}
+                alt={`${cafe.name} interior`}
+                cafeName={cafe.name}
+                location={`${cafe.area}, ${cafe.city}`}
+                className="w-full aspect-[16/10]"
+              />
+            </div>
+
+            {allPhotos.length > 1 && (
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                {allPhotos.map((photo, idx) => {
+                  const selected = (activePhoto || cafe.imageUrl) === photo;
+                  return (
+                    <button
+                      key={`${idx}-${photo.slice(0, 20)}`}
+                      type="button"
+                      onClick={() => setActivePhoto(photo)}
+                      className={`w-16 h-12 rounded-lg overflow-hidden border shrink-0 cursor-pointer transition-all ${
+                        selected
+                          ? 'border-[#111827] ring-1 ring-[#111827]'
+                          : 'border-[#E5E7EB] opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      <img
+                        src={photo}
+                        alt={`${cafe.name} photo ${idx + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Cafe Details & Hardware Specs */}
+          <div className="lg:col-span-6 space-y-4">
+            <div>
+              <p className="text-xs text-[#6B7280]">
+                {cafe.area}, {cafe.city}
+                <span aria-hidden="true"> · </span>
+                {cafe.openHours}
+              </p>
+              <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">
+                {cafe.name}
+              </h1>
+              <p className="mt-1 text-sm text-[#4B5563]">{cafe.address}</p>
+              {cafe.description && (
+                <p className="mt-2 text-sm text-[#4B5563]">{cafe.description}</p>
+              )}
+            </div>
+
+            {/* Hardware Specs Card */}
+            <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl">
+              <div className="flex items-baseline justify-between pb-3 border-b border-[#E5E7EB]">
+                <h2 className="text-sm font-semibold text-[#111827]">
+                  PC Rig Specifications
+                </h2>
+                <span className="font-mono text-sm font-semibold text-[#111827] tabular-nums">
+                  ₹{cafe.hourlyPcPrice}/hr
+                </span>
+              </div>
+              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs sm:text-sm">
+                <div>
+                  <dt className="text-[#6B7280] text-xs">GPU</dt>
+                  <dd className="font-medium text-[#111827]">{cafe.pcSpecs.gpu}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#6B7280] text-xs">CPU</dt>
+                  <dd className="font-medium text-[#111827]">{cafe.pcSpecs.cpu}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#6B7280] text-xs">RAM</dt>
+                  <dd className="font-medium text-[#111827]">{cafe.pcSpecs.ram}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#6B7280] text-xs">Display</dt>
+                  <dd className="font-mono font-medium text-[#111827] tabular-nums">
+                    {cafe.pcSpecs.monitorHz}Hz
+                    {cafe.pcSpecs.monitorDetails
+                      ? ` · ${cafe.pcSpecs.monitorDetails}`
+                      : ''}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* STAGE 1: BookMyShow-Style Date, Slot & Visual Floor-Map Seat Selector */}
+      {step === 'seats' && (
+        <div className="mt-7 space-y-8">
+          {/* Date, Time Slot & Duration Controls */}
+          <section className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+              <h2 className="text-lg font-semibold text-[#111827]">
+                1. Choose Date, Slot &amp; Duration
+              </h2>
+              <p className="text-xs text-[#6B7280] tabular-nums">
+                {availableCount} of {stationLookup.size} stations open for{' '}
+                {selectedTimeSlot}
+              </p>
+            </div>
+
+            {/* Horizontal Scrollable Date Selector */}
+            <div>
+              <p className="text-xs font-medium text-[#6B7280] mb-2">Date</p>
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                {upcomingDays.map((day) => {
+                  const active = selectedDate === day.iso;
+                  return (
+                    <button
+                      key={day.iso}
+                      type="button"
+                      onClick={() => handleDateChange(day.iso)}
+                      className={`min-w-[74px] min-h-[64px] px-3 py-2 rounded-xl border flex flex-col items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[#111827] text-white border-[#111827]'
+                          : 'bg-[#F8F9FA] text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                      }`}
+                    >
+                      <span
+                        className={`text-[11px] ${
+                          active ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        {day.dayShort}
+                      </span>
+                      <span className="font-mono text-sm font-semibold tabular-nums mt-0.5">
+                        {day.dateNum} {day.monthShort}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Time Slots & Duration Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-8">
+                <p className="text-xs font-medium text-[#6B7280] mb-2">
+                  Start Time Slot
+                </p>
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                  {TIME_SLOTS.map((slot) => {
+                    const active = selectedTimeSlot === slot;
+                    return (
+                      <button
+                        key={slot}
+                        type="button"
+                        onClick={() => handleSlotChange(slot)}
+                        className={`min-h-[42px] px-2 py-2 rounded-lg border font-mono text-xs font-medium transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                          active
+                            ? 'bg-[#111827] text-white border-[#111827]'
+                            : 'bg-[#F8F9FA] text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                        }`}
+                      >
+                        {slot}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="lg:col-span-4">
+                <p className="text-xs font-medium text-[#6B7280] mb-2">
+                  Session Duration
+                </p>
+                <div className="grid grid-cols-5 lg:grid-cols-3 gap-2">
+                  {DURATIONS.map((hr) => {
+                    const active = durationHours === hr;
+                    return (
+                      <button
+                        key={hr}
+                        type="button"
+                        onClick={() => setDurationHours(hr)}
+                        className={`min-h-[42px] px-2 py-2 rounded-lg border text-xs sm:text-sm font-medium transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                          active
+                            ? 'bg-[#111827] text-white border-[#111827]'
+                            : 'bg-[#F8F9FA] text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                        }`}
+                      >
+                        {hr} {hr === 1 ? 'hr' : 'hrs'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Visual Floor Map / Seat Selector */}
+          <section className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-[#111827]">
+                  2. Select Your Stations on the Floor Map
+                </h2>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Tap one or multiple available stations to reserve together
+                </p>
+              </div>
+
+              {/* Minimalist Seat Legend */}
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[#4B5563]">
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    className="w-4 h-4 rounded bg-white border border-[#111827] inline-block"
+                    aria-hidden="true"
+                  />
+                  <span>Available</span>
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    className="w-4 h-4 rounded bg-[#111827] border border-[#111827] inline-block"
+                    aria-hidden="true"
+                  />
+                  <span>Selected</span>
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    className="w-4 h-4 rounded bg-[#E5E7EB] border border-[#D1D5DB] inline-block"
+                    aria-hidden="true"
+                  />
+                  <span>Booked</span>
+                </span>
+              </div>
+            </div>
+
+            {/* Floor-Map Container */}
+            <div className="p-4 sm:p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-7">
+              {/* Architectural Entrance / Front Desk Orientation Bar */}
+              <div className="flex flex-col items-center">
+                <div className="w-full max-w-md h-1.5 rounded-full bg-[#D1D5DB]" />
+                <p className="mt-2 text-[11px] font-medium tracking-wider text-[#6B7280]">
+                  Front Desk &amp; Main Entrance
+                </p>
+              </div>
+
+              {/* PC ZONE */}
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pb-2.5 border-b border-[#E5E7EB]">
+                  <div className="flex items-baseline gap-2">
+                    <h3 className="text-sm font-semibold text-[#111827]">
+                      PC Zone
+                    </h3>
+                    <span className="text-xs text-[#6B7280]">
+                      {cafe.pcSpecs.gpu} · {cafe.pcSpecs.monitorHz}Hz
+                    </span>
+                  </div>
+                  <span className="font-mono text-xs font-semibold text-[#111827] tabular-nums">
+                    ₹{cafe.hourlyPcPrice}/hr per PC
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2.5">
+                  {pcStations.map((station) => {
+                    const isBooked = occupiedSeats.has(station.code);
+                    const isSelected = selectedSeatCodes.includes(station.code);
+
+                    return (
+                      <button
+                        key={station.code}
+                        type="button"
+                        disabled={isBooked}
+                        onClick={() => toggleSeat(station.code)}
+                        aria-pressed={isSelected}
+                        aria-label={`${station.code} ${
+                          isBooked
+                            ? 'Booked'
+                            : isSelected
+                              ? 'Selected'
+                              : `Available ₹${station.pricePerHour} per hour`
+                        }`}
+                        className={`min-h-[58px] p-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all ${
+                          isBooked
+                            ? 'bg-[#E5E7EB] border-[#D1D5DB] text-[#9CA3AF] cursor-not-allowed'
+                            : isSelected
+                              ? 'bg-[#111827] border-[#111827] text-white cursor-pointer active:scale-[0.97]'
+                              : 'bg-white border-[#111827] text-[#111827] hover:bg-[#F3F4F6] cursor-pointer active:scale-[0.97]'
+                        }`}
+                      >
+                        <Monitor className="w-4 h-4" strokeWidth={1.75} />
+                        <span
+                          className={`font-mono text-[11px] font-semibold tabular-nums leading-none ${
+                            isBooked ? 'line-through' : ''
+                          }`}
+                        >
+                          {station.code}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* CONSOLE PODS — Strictly only rendered if cafe has consoles */}
+              {hasConsoles && consoleGroups.length > 0 && (
+                <div className="space-y-4 pt-2 border-t border-[#E5E7EB]">
+                  <h3 className="text-sm font-semibold text-[#111827]">
+                    Console Pods
+                  </h3>
+
+                  <div className="space-y-4">
+                    {consoleGroups.map(({ console: con, pods }) => (
+                      <div key={con.id} className="space-y-2.5">
+                        <div className="flex items-baseline justify-between gap-2 text-xs">
+                          <span className="font-medium text-[#374151]">
+                            {con.name}
+                          </span>
+                          <span className="font-mono font-semibold text-[#111827] tabular-nums">
+                            ₹{con.pricePerHour}/hr per pod
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                          {pods.map((pod) => {
+                            const isBooked = occupiedSeats.has(pod.code);
+                            const isSelected = selectedSeatCodes.includes(pod.code);
+
+                            return (
+                              <button
+                                key={pod.code}
+                                type="button"
+                                disabled={isBooked}
+                                onClick={() => toggleSeat(pod.code)}
+                                aria-pressed={isSelected}
+                                aria-label={`${pod.code} ${con.name} ${
+                                  isBooked
+                                    ? 'Booked'
+                                    : isSelected
+                                      ? 'Selected'
+                                      : `Available ₹${pod.pricePerHour} per hour`
+                                }`}
+                                className={`min-h-[64px] px-3 py-2.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all ${
+                                  isBooked
+                                    ? 'bg-[#E5E7EB] border-[#D1D5DB] text-[#9CA3AF] cursor-not-allowed'
+                                    : isSelected
+                                      ? 'bg-[#111827] border-[#111827] text-white cursor-pointer active:scale-[0.97]'
+                                      : 'bg-white border-[#111827] text-[#111827] hover:bg-[#F3F4F6] cursor-pointer active:scale-[0.97]'
+                                }`}
+                              >
+                                <Gamepad2 className="w-4 h-4" strokeWidth={1.75} />
+                                <span
+                                  className={`font-mono text-xs font-semibold tabular-nums leading-none ${
+                                    isBooked ? 'line-through' : ''
+                                  }`}
+                                >
+                                  {pod.code}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* STAGE 2: In-Seat Snack Add-On & Final Summary */}
+      {step === 'snacks' && (
+        <div className="mt-5 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Left 7 columns: Snack Menu */}
+          <div className="lg:col-span-7 space-y-5">
+            {/* Selected Seats Banner */}
+            <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs text-[#6B7280]">Selected Stations</p>
+                <p className="font-mono text-sm font-semibold text-[#111827] mt-0.5 truncate">
+                  {selectedSeatCodes.join(', ')}
+                </p>
+                <p className="text-xs text-[#4B5563] mt-0.5 tabular-nums">
+                  {selectedDate} · {selectedTimeSlot} · {durationHours}{' '}
+                  {durationHours === 1 ? 'hr' : 'hrs'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep('seats')}
+                className="min-h-[38px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] shrink-0 cursor-pointer"
+              >
+                Edit Seats
+              </button>
+            </div>
+
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-[#111827]">
+                Add in-seat snacks &amp; drinks
+              </h1>
+              <p className="text-xs sm:text-sm text-[#6B7280] mt-0.5">
+                Optional — delivered right to {selectedSeatCodes.join(', ')} once
+                you check in.
+              </p>
+            </div>
+
+            {cafe.snacks.length === 0 ? (
+              <div className="p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl text-sm text-[#6B7280]">
+                This cafe does not currently list an online snack menu. You can
+                proceed directly to checkout.
+              </div>
+            ) : (
+              <div className="bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl divide-y divide-[#E5E7EB]">
+                {cafe.snacks.map((snack) => {
+                  const inStock = snack.inStock !== false;
+                  const qty = inStock ? snackQuantities[snack.id] || 0 : 0;
+
+                  return (
+                    <div
+                      key={snack.id}
+                      className={`p-4 flex items-center justify-between gap-4 ${
+                        !inStock ? 'opacity-55' : ''
+                      }`}
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-12 h-12 rounded-xl overflow-hidden border border-[#E5E7EB] bg-white flex items-center justify-center shrink-0">
+                          {snack.imageUrl ? (
+                            <img
+                              src={snack.imageUrl}
+                              alt={snack.name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <UtensilsCrossed className="w-4 h-4 text-[#6B7280]" />
+                          )}
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex items-baseline gap-2">
+                            <p className="text-sm font-medium text-[#111827] truncate">
+                              {snack.name}
+                            </p>
+                            <span className="text-xs text-[#6B7280] shrink-0">
+                              · {snack.category}
+                            </span>
+                          </div>
+                          {snack.description && (
+                            <p className="text-xs text-[#6B7280] mt-0.5 truncate">
+                              {snack.description}
+                            </p>
+                          )}
+                          <p className="mt-1 font-mono text-xs font-semibold text-[#111827] tabular-nums">
+                            ₹{snack.price}
+                            {!inStock && (
+                              <span className="font-sans font-normal text-[#6B7280]">
+                                {' '}
+                                · Out of stock
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+
+                      {!inStock ? (
+                        <span className="text-xs font-medium text-[#6B7280] shrink-0">
+                          Unavailable
+                        </span>
+                      ) : qty === 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => updateSnackQty(snack.id, 1)}
+                          className="min-h-[40px] px-4 py-1.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors shrink-0 cursor-pointer"
+                        >
+                          Add
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => updateSnackQty(snack.id, -1)}
+                            aria-label={`Remove one ${snack.name}`}
+                            className="w-9 h-9 rounded-lg border border-[#E5E7EB] bg-white flex items-center justify-center text-[#111827] cursor-pointer"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="font-mono text-sm font-semibold w-5 text-center tabular-nums">
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateSnackQty(snack.id, 1)}
+                            aria-label={`Add one ${snack.name}`}
+                            className="w-9 h-9 rounded-lg border border-[#111827] bg-[#111827] text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Right 5 columns: Gamer Details + Order Summary & Razorpay CTA */}
+          <aside className="lg:col-span-5 lg:sticky lg:top-24">
+            <div className="bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-5">
+              <div className="pb-4 border-b border-[#E5E7EB]">
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Booking Summary
+                </h2>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  {cafe.name} · {cafe.area}
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="gamer-name"
+                    className="block text-xs font-medium text-[#374151] mb-1"
+                  >
+                    Gamer Name
+                  </label>
+                  <input
+                    id="gamer-name"
+                    type="text"
+                    value={gamerName}
+                    onChange={(e) => {
+                      setGamerName(e.target.value);
+                      if (formError) setFormError('');
+                    }}
+                    placeholder="e.g. Aarav Kudva"
+                    className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="gamer-phone"
+                    className="block text-xs font-medium text-[#374151] mb-1"
+                  >
+                    Mobile Number
+                  </label>
+                  <input
+                    id="gamer-phone"
+                    type="tel"
+                    value={gamerPhone}
+                    onChange={(e) => {
+                      setGamerPhone(e.target.value);
+                      if (formError) setFormError('');
+                    }}
+                    placeholder="+91 98765 43210"
+                    className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {/* Line Items */}
+              <div className="pt-4 border-t border-[#E5E7EB] space-y-2.5 text-sm">
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-[#6B7280]">
+                    Stations ({durationHours} {durationHours === 1 ? 'hr' : 'hrs'})
+                  </p>
+                  {selectedStations.map((st) => (
+                    <div
+                      key={st.code}
+                      className="flex items-center justify-between gap-3 text-xs sm:text-sm"
+                    >
+                      <span className="text-[#111827] truncate">
+                        <span className="font-mono font-semibold">{st.code}</span> ·{' '}
+                        {st.type === 'pc' ? 'Gaming PC' : st.label}
+                      </span>
+                      <span className="font-mono text-[#111827] tabular-nums shrink-0">
+                        ₹{st.pricePerHour * durationHours}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {cartSnacks.length > 0 && (
+                  <div className="pt-2.5 border-t border-[#E5E7EB] space-y-1.5">
+                    <p className="text-xs font-medium text-[#6B7280]">
+                      In-Seat Snacks
+                    </p>
+                    {cartSnacks.map((item) => (
+                      <div
+                        key={item.snackId}
+                        className="flex items-center justify-between gap-3 text-xs sm:text-sm"
+                      >
+                        <span className="text-[#374151] truncate">
+                          {item.quantity} × {item.name}
+                        </span>
+                        <span className="font-mono text-[#111827] tabular-nums shrink-0">
+                          ₹{item.price * item.quantity}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="pt-3 border-t border-[#E5E7EB] flex items-baseline justify-between">
+                  <span className="font-semibold text-[#111827]">Total Payable</span>
+                  <span className="font-mono text-xl font-bold text-[#111827] tabular-nums">
+                    ₹{totalAmount}
+                  </span>
+                </div>
+              </div>
+
+              {formError && (
+                <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+                  {formError}
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={handleCheckout}
+                className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer tabular-nums"
+              >
+                Pay ₹{totalAmount} with Razorpay
+              </button>
+
+              <p className="text-[11px] text-[#6B7280] text-center">
+                Supports UPI, Cards &amp; Wallets · Instant Wasdo seat pass
+              </p>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Sticky Bottom Action Bar during Seat Selection */}
+      {step === 'seats' && selectedSeatCodes.length > 0 && (
+        <div className="fixed bottom-15 md:bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E5E7EB]">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="font-mono text-xs sm:text-sm font-semibold text-[#111827] truncate tabular-nums">
+                {selectedSeatCodes.join(', ')}
+              </p>
+              <p className="text-xs text-[#6B7280] tabular-nums">
+                {selectedSeatCodes.length}{' '}
+                {selectedSeatCodes.length === 1 ? 'station' : 'stations'} ·{' '}
+                {durationHours} {durationHours === 1 ? 'hr' : 'hrs'} ·{' '}
+                <span className="font-mono font-semibold text-[#111827]">
+                  ₹{stationSubtotal}
+                </span>
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setStep('snacks');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl bg-[#111827] text-white text-xs sm:text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.98] transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+            >
+              <span>Snacks &amp; Pay · ₹{stationSubtotal}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

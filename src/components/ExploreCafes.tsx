@@ -1,0 +1,355 @@
+import { useMemo, useState } from 'react';
+import { ArrowRight, Search, SlidersHorizontal, X } from 'lucide-react';
+import type { Cafe } from '../types/wasdo';
+import { CafeImage } from './CafeImage';
+
+interface ExploreCafesProps {
+  cafes: Cafe[];
+  onSelectCafe: (cafe: Cafe) => void;
+  onListCafeClick: () => void;
+}
+
+type SpecFilter = 'all' | 'rtx4080plus' | '240hz' | '360hz';
+type ConsoleFilter = 'all' | 'consoles' | 'pc-only';
+
+export function ExploreCafes({
+  cafes,
+  onSelectCafe,
+  onListCafeClick,
+}: ExploreCafesProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCity, setSelectedCity] = useState<string>('All');
+  const [specFilter, setSpecFilter] = useState<SpecFilter>('all');
+  const [consoleFilter, setConsoleFilter] = useState<ConsoleFilter>('all');
+  const [showFiltersMobile, setShowFiltersMobile] = useState(false);
+
+  const cities = useMemo(() => {
+    const unique = Array.from(new Set(cafes.map((c) => c.city))).sort();
+    return ['All', ...unique];
+  }, [cafes]);
+
+  const filteredCafes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return cafes.filter((cafe) => {
+      if (selectedCity !== 'All' && cafe.city !== selectedCity) {
+        return false;
+      }
+
+      if (q) {
+        const haystack = [
+          cafe.name,
+          cafe.city,
+          cafe.area,
+          cafe.pcSpecs.gpu,
+          cafe.pcSpecs.cpu,
+          ...cafe.consoles.map((c) => c.name),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+
+      if (specFilter === 'rtx4080plus') {
+        const gpu = cafe.pcSpecs.gpu.toLowerCase();
+        if (!gpu.includes('4080') && !gpu.includes('4090') && !gpu.includes('5080') && !gpu.includes('5090')) {
+          return false;
+        }
+      } else if (specFilter === '240hz') {
+        if (cafe.pcSpecs.monitorHz < 240) return false;
+      } else if (specFilter === '360hz') {
+        if (cafe.pcSpecs.monitorHz < 360) return false;
+      }
+
+      if (consoleFilter === 'consoles') {
+        if (!cafe.hasConsoles || cafe.consoles.length === 0) return false;
+      } else if (consoleFilter === 'pc-only') {
+        if (cafe.hasConsoles && cafe.consoles.length > 0) return false;
+      }
+
+      return true;
+    });
+  }, [cafes, searchQuery, selectedCity, specFilter, consoleFilter]);
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    selectedCity !== 'All' ||
+    specFilter !== 'all' ||
+    consoleFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setSelectedCity('All');
+    setSpecFilter('all');
+    setConsoleFilter('all');
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-28 md:pb-16">
+      {/* Minimalist Hero Header */}
+      <section className="pb-6 sm:pb-8 border-b border-[#E5E7EB]">
+        <div className="max-w-2xl">
+          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-[#111827] leading-[1.15]">
+            Book high-refresh stations and order snacks to your seat
+          </h1>
+          <p className="mt-3 text-sm sm:text-base text-[#4B5563] leading-relaxed">
+            Verified hardware specs, transparent hourly rates in ₹, and instant
+            booking passes across the Wasdo gaming cafe network.
+          </p>
+        </div>
+
+        {/* Search & Filter Row */}
+        <div className="mt-6 flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search
+                className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by area, city, RTX 4090, PS5, or cafe name..."
+                aria-label="Search gaming cafes"
+                className="w-full h-11 pl-10 pr-9 bg-[#F8F9FA] border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder:text-[#6B7280] focus:bg-white focus:border-[#111827] transition-colors"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#6B7280] hover:text-[#111827] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowFiltersMobile((prev) => !prev)}
+              className="md:hidden h-11 px-3.5 rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] text-sm font-medium text-[#111827] flex items-center gap-2 shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>Filters</span>
+            </button>
+          </div>
+
+          {/* Filter Bar: always visible on md+, toggleable on mobile */}
+          <div
+            className={`${
+              showFiltersMobile ? 'flex' : 'hidden md:flex'
+            } flex-col md:flex-row md:items-center md:justify-between gap-3 pt-1`}
+          >
+            {/* City Filter */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {cities.map((city) => {
+                const active = selectedCity === city;
+                return (
+                  <button
+                    key={city}
+                    type="button"
+                    onClick={() => setSelectedCity(city)}
+                    className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                      active
+                        ? 'bg-[#111827] text-white border-[#111827]'
+                        : 'bg-[#F8F9FA] text-[#374151] border-[#E5E7EB] hover:border-[#111827]'
+                    }`}
+                  >
+                    {city}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* PC Specs & Console Segmented Controls */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center p-1 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg">
+                {(
+                  [
+                    { id: 'all', label: 'All Specs' },
+                    { id: 'rtx4080plus', label: 'RTX 4080+' },
+                    { id: '240hz', label: '240Hz+' },
+                    { id: '360hz', label: '360Hz' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSpecFilter(item.id)}
+                    className={`px-2.5 py-1.5 min-h-[32px] text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      specFilter === item.id
+                        ? 'bg-white text-[#111827] border border-[#E5E7EB]'
+                        : 'text-[#6B7280] hover:text-[#111827] border border-transparent'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="inline-flex items-center p-1 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg">
+                {(
+                  [
+                    { id: 'all', label: 'Any Setup' },
+                    { id: 'consoles', label: 'Has Consoles' },
+                    { id: 'pc-only', label: 'PC Only' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setConsoleFilter(item.id)}
+                    className={`px-2.5 py-1.5 min-h-[32px] text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      consoleFilter === item.id
+                        ? 'bg-white text-[#111827] border border-[#E5E7EB]'
+                        : 'text-[#6B7280] hover:text-[#111827] border border-transparent'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Results Count + Clear */}
+      <div className="flex items-center justify-between py-4 text-xs text-[#6B7280]">
+        <p className="tabular-nums">
+          Showing {filteredCafes.length} {filteredCafes.length === 1 ? 'cafe' : 'cafes'} on the Wasdo network
+        </p>
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="text-xs font-medium text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
+          >
+            Reset filters
+          </button>
+        )}
+      </div>
+
+      {/* Cafe Grid */}
+      {filteredCafes.length === 0 ? (
+        <div className="bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl p-10 text-center">
+          <h2 className="text-base font-semibold text-[#111827]">
+            No cafes match these filters
+          </h2>
+          <p className="mt-1.5 text-sm text-[#6B7280] max-w-md mx-auto">
+            Try clearing your hardware or city filters, or register your own
+            gaming cafe on Wasdo.
+          </p>
+          <div className="mt-5 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] cursor-pointer"
+            >
+              Show all cafes
+            </button>
+            <button
+              type="button"
+              onClick={onListCafeClick}
+              className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#E5E7EB] bg-white text-[#111827] text-sm font-medium hover:border-[#111827] cursor-pointer"
+            >
+              List a cafe
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-6">
+          {filteredCafes.map((cafe) => (
+            <article
+              key={cafe.id}
+              onClick={() => onSelectCafe(cafe)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectCafe(cafe);
+                }
+              }}
+              className="group bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl overflow-hidden flex flex-col hover:border-[#111827] transition-colors cursor-pointer text-left"
+            >
+              <CafeImage
+                src={cafe.imageUrl}
+                alt={`${cafe.name} interior in ${cafe.area}, ${cafe.city}`}
+                cafeName={cafe.name}
+                location={`${cafe.area}, ${cafe.city}`}
+                className="w-full aspect-[16/10]"
+              />
+
+              <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
+                <div>
+                  {/* Quiet location line (zero-pill metadata) */}
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs text-[#6B7280] truncate">
+                      {cafe.area}, {cafe.city}
+                      <span aria-hidden="true"> · </span>
+                      {cafe.openHours}
+                    </p>
+                  </div>
+
+                  {/* Primary Title & Hourly Rate */}
+                  <div className="mt-1.5 flex items-baseline justify-between gap-4">
+                    <h2 className="text-lg sm:text-xl font-semibold text-[#111827] tracking-tight">
+                      {cafe.name}
+                    </h2>
+                    <p className="font-mono text-sm sm:text-base font-semibold text-[#111827] tabular-nums whitespace-nowrap shrink-0">
+                      ₹{cafe.hourlyPcPrice}
+                      <span className="text-xs font-normal text-[#6B7280]">/hr</span>
+                    </p>
+                  </div>
+
+                  {/* Unboxed Hardware Spec Strip */}
+                  <div className="mt-4 pt-4 border-t border-[#E5E7EB] space-y-1.5 text-xs sm:text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[#6B7280]">PC Rig</span>
+                      <span className="font-medium text-[#111827] text-right truncate">
+                        {cafe.pcSpecs.gpu} · {cafe.pcSpecs.cpu}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[#6B7280]">Display &amp; Memory</span>
+                      <span className="font-mono text-xs text-[#111827] tabular-nums text-right">
+                        {cafe.pcSpecs.monitorHz}Hz · {cafe.pcSpecs.ram} · {cafe.pcSpecs.pcCount} PCs
+                      </span>
+                    </div>
+
+                    {/* Consoles row ONLY shown if the cafe actually has consoles */}
+                    {cafe.hasConsoles && cafe.consoles.length > 0 && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[#6B7280]">Consoles</span>
+                        <span className="font-medium text-[#111827] text-right truncate">
+                          {cafe.consoles
+                            .map((con) => `${con.name} (₹${con.pricePerHour}/hr)`)
+                            .join(' · ')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Footer Action Row */}
+                <div className="pt-3 border-t border-[#E5E7EB] flex items-center justify-between gap-4">
+                  <span className="text-xs text-[#6B7280]">
+                    {cafe.snacks.length > 0
+                      ? `${cafe.snacks.length} in-seat snacks & drinks`
+                      : 'Station booking available'}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-sm font-medium text-[#111827] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                    Book Station
+                    <ArrowRight className="w-4 h-4" />
+                  </span>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

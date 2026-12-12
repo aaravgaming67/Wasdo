@@ -1,0 +1,6 @@
+{
+  "name": "Wasdo",
+  "description": "Mobile-first gaming cafe station booking and in-seat snack ordering across the Wasdo network.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
