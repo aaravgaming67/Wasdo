@@ -21,15 +21,26 @@ export interface CreatedRazorpayOrder {
   keyId: string;
 }
 
-const UPI_VPA_REGEX = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}$/;
+const UPI_VPA_REGEX = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$/;
 const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
 const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
+function extractIndianMobile(input: string): string | null {
+  const digits = input.replace(/\D/g, '');
+  if (digits.length === 10 && INDIAN_MOBILE_REGEX.test(digits)) return digits;
+  if (digits.length === 11 && digits.startsWith('0') && INDIAN_MOBILE_REGEX.test(digits.slice(1))) {
+    return digits.slice(1);
+  }
+  if (digits.length === 12 && digits.startsWith('91') && INDIAN_MOBILE_REGEX.test(digits.slice(2))) {
+    return digits.slice(2);
+  }
+  return null;
+}
+
 export function isValidUpiOrMobile(input: string): boolean {
   const cleaned = input.trim();
-  const digitsOnly = cleaned.replace(/\D/g, '');
   if (UPI_VPA_REGEX.test(cleaned)) return true;
-  if (INDIAN_MOBILE_REGEX.test(digitsOnly) && digitsOnly.length === 10) return true;
+  if (extractIndianMobile(cleaned)) return true;
   return false;
 }
 
@@ -41,8 +52,8 @@ export function isValidIfsc(input: string): boolean {
 export function normalizeUpiVpa(input: string): string {
   const cleaned = input.trim();
   if (UPI_VPA_REGEX.test(cleaned)) return cleaned;
-  const digits = cleaned.replace(/\D/g, '');
-  if (digits.length === 10) return `${digits}@upi`;
+  const mobile = extractIndianMobile(cleaned);
+  if (mobile) return `${mobile}@upi`;
   return cleaned;
 }
 

@@ -145,58 +145,183 @@ function stripUndefined<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj)) as T;
 }
 
-export async function loadCafes(): Promise<Cafe[]> {
-  let merged = readLocal<Cafe[]>(CAFES_KEY, []);
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 3500
+): Promise<T | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
+function writeCafesLocal(cafes: Cafe[]): void {
+  if (writeLocal(CAFES_KEY, cafes)) return;
+  // If localStorage quota is tight due to large images, keep core cafe records cached
+  const slim = cafes.map((c) => ({
+    ...c,
+    galleryImages: undefined,
+    imageUrl: c.imageUrl && c.imageUrl.length > 120_000 ? undefined : c.imageUrl,
+  }));
+  writeLocal(CAFES_KEY, slim);
+}
+
+export async function loadCafes(): Promise<Cafe[]> {
+  const localCafes = readLocal<Cafe[]>(CAFES_KEY, []);
+  let merged = [...localCafes];
+  const serverIds = new Set<string>();
+
+  // 1. Primary shared source: live Wasdo Express server API (shared across all profiles & devices)
+  const serverData = await fetchJsonWithTimeout<{ cafes?: Cafe[] }>(
+    '/api/cafes',
+    { cache: 'no-store' },
+    3500
+  );
+  if (serverData && Array.isArray(serverData.cafes)) {
+    for (const c of serverData.cafes) {
+      if (c?.id) serverIds.add(c.id);
+    }
+    merged = mergeById(serverData.cafes, merged);
+
+    // Auto-sync any previously registered local-only cafes up to the shared server
+    for (const localCafe of localCafes) {
+      if (localCafe?.id && !serverIds.has(localCafe.id)) {
+        void fetchJsonWithTimeout(
+          '/api/cafes',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(stripUndefined(localCafe)),
+          },
+          4000
+        );
+      }
+    }
+  }
+
+  // 2. Secondary cloud mirror: Firebase Firestore (when configured with open rules)
   try {
     const snapshot = await withTimeout(getDocs(collection(db, 'cafes')), 1800);
     if (!snapshot.empty) {
       const remoteCafes = snapshot.docs.map((d) => d.data() as Cafe);
-      merged = mergeById(remoteCafes, merged);
+      merged = mergeById(merged, remoteCafes);
     }
   } catch {
-    // Firestore unavailable or rules not yet configured; local state used.
+    // Firestore unavailable or rules not yet configured; server & local state used.
   }
 
-  merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  writeLocal(CAFES_KEY, merged);
+  merged.sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+  writeCafesLocal(merged);
   return merged;
 }
 
 export async function saveCafe(cafe: Cafe): Promise<Cafe> {
+  const cleanCafe = stripUndefined(cafe);
   const existing = readLocal<Cafe[]>(CAFES_KEY, []);
-  const updated = [cafe, ...existing.filter((c) => c.id !== cafe.id)];
-  writeLocal(CAFES_KEY, updated);
+  const updated = [cleanCafe, ...existing.filter((c) => c.id !== cleanCafe.id)];
+  writeCafesLocal(updated);
 
-  void setDoc(doc(db, 'cafes', cafe.id), stripUndefined(cafe)).catch(() => {});
-  return cafe;
+  // Persist to shared server immediately so other profiles & devices see this cafe live
+  await fetchJsonWithTimeout(
+    '/api/cafes',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cleanCafe),
+    },
+    4500
+  );
+
+  // Also mirror to Firestore in background
+  void setDoc(doc(db, 'cafes', cleanCafe.id), cleanCafe).catch(() => {});
+  return cleanCafe;
 }
 
 export async function loadBookings(): Promise<Booking[]> {
-  let merged = readLocal<Booking[]>(BOOKINGS_KEY, []);
+  const localBookings = readLocal<Booking[]>(BOOKINGS_KEY, []);
+  let merged = [...localBookings];
+  const serverIds = new Set<string>();
 
+  // 1. Primary shared source: live Wasdo Express server API
+  const serverData = await fetchJsonWithTimeout<{ bookings?: Booking[] }>(
+    '/api/bookings',
+    { cache: 'no-store' },
+    3500
+  );
+  if (serverData && Array.isArray(serverData.bookings)) {
+    for (const b of serverData.bookings) {
+      if (b?.id) serverIds.add(b.id);
+    }
+    merged = mergeById(serverData.bookings, merged);
+
+    // Auto-sync any local-only bookings up to the shared server
+    for (const localBooking of localBookings) {
+      if (localBooking?.id && !serverIds.has(localBooking.id)) {
+        void fetchJsonWithTimeout(
+          '/api/bookings',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(stripUndefined(localBooking)),
+          },
+          4000
+        );
+      }
+    }
+  }
+
+  // 2. Secondary cloud mirror: Firebase Firestore
   try {
     const snapshot = await withTimeout(getDocs(collection(db, 'bookings')), 1800);
     if (!snapshot.empty) {
       const remoteBookings = snapshot.docs.map((d) => d.data() as Booking);
-      merged = mergeById(remoteBookings, merged);
+      merged = mergeById(merged, remoteBookings);
     }
   } catch {
-    // Local fallback when Firestore rules are not configured.
+    // Server & local state used when Firestore rules are not configured.
   }
 
-  merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  merged.sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
   writeLocal(BOOKINGS_KEY, merged);
   return merged;
 }
 
 export async function createBooking(booking: Booking): Promise<Booking> {
+  const cleanBooking = stripUndefined(booking);
   const existing = readLocal<Booking[]>(BOOKINGS_KEY, []);
-  const updated = [booking, ...existing.filter((b) => b.id !== booking.id)];
+  const updated = [
+    cleanBooking,
+    ...existing.filter((b) => b.id !== cleanBooking.id),
+  ];
   writeLocal(BOOKINGS_KEY, updated);
 
-  void setDoc(doc(db, 'bookings', booking.id), stripUndefined(booking)).catch(() => {});
-  return booking;
+  await fetchJsonWithTimeout(
+    '/api/bookings',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cleanBooking),
+    },
+    4500
+  );
+
+  void setDoc(doc(db, 'bookings', cleanBooking.id), cleanBooking).catch(() => {});
+  return cleanBooking;
 }
 
 export async function updateBookingStatus(
@@ -208,6 +333,16 @@ export async function updateBookingStatus(
     b.id === bookingId ? { ...b, bookingStatus } : b
   );
   writeLocal(BOOKINGS_KEY, updated);
+
+  await fetchJsonWithTimeout(
+    `/api/bookings/${encodeURIComponent(bookingId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookingStatus }),
+    },
+    3500
+  );
 
   void updateDoc(doc(db, 'bookings', bookingId), { bookingStatus }).catch(() => {});
 }
@@ -222,6 +357,16 @@ export async function updateSnackStatus(
   );
   writeLocal(BOOKINGS_KEY, updated);
 
+  await fetchJsonWithTimeout(
+    `/api/bookings/${encodeURIComponent(bookingId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snackStatus }),
+    },
+    3500
+  );
+
   void updateDoc(doc(db, 'bookings', bookingId), { snackStatus }).catch(() => {});
 }
 
@@ -234,6 +379,16 @@ export async function updateCafeBalanceSettled(
     b.id === bookingId ? { ...b, cafeBalanceSettled } : b
   );
   writeLocal(BOOKINGS_KEY, updated);
+
+  await fetchJsonWithTimeout(
+    `/api/bookings/${encodeURIComponent(bookingId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cafeBalanceSettled }),
+    },
+    3500
+  );
 
   void updateDoc(doc(db, 'bookings', bookingId), { cafeBalanceSettled }).catch(
     () => {}

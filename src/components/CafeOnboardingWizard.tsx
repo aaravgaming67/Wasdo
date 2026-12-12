@@ -328,6 +328,23 @@ export function CafeOnboardingWizard({
         inStock: true,
       }));
 
+      // If owner typed a snack and clicked Publish without hitting "Add" first, include it cleanly
+      const pendingSnackName = snackName.trim();
+      const pendingSnackPrice = Number(snackPrice);
+      if (
+        pendingSnackName &&
+        Number.isFinite(pendingSnackPrice) &&
+        pendingSnackPrice > 0
+      ) {
+        normalizedSnacks.push({
+          id: `snk-${Date.now()}-pending`,
+          name: pendingSnackName,
+          category: snackCategory,
+          price: Math.round(pendingSnackPrice),
+          inStock: true,
+        });
+      }
+
       const payoutDetails: CafePayoutDetails = {
         payoutMethod,
         accountHolderName: accountHolderName.trim(),

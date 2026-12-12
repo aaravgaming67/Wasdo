@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -20,6 +21,58 @@ const WASDO_UPI_ID = process.env.WASDO_UPI_ID || `${WASDO_UPI_NUMBER}@ptyes`;
 const RAZORPAY_ACCOUNT_ID_PATTERN = /^acc_[A-Za-z0-9]{10,24}$/;
 const RAZORPAY_ID_PATTERN = /^[A-Za-z0-9_]{8,64}$/;
 const HEX_64_PATTERN = /^[a-f0-9]{64}$/i;
+const VALID_BOOKING_STATUSES = new Set([
+  'confirmed',
+  'checked-in',
+  'completed',
+  'cancelled',
+]);
+const VALID_SNACK_STATUSES = new Set([
+  'none',
+  'pending',
+  'preparing',
+  'delivered',
+]);
+
+// Shared file-backed datastore so cafes & bookings sync across ALL browser profiles & devices
+const DATA_DIR = path.resolve(__dirname, 'data');
+const STORE_FILE = path.join(DATA_DIR, 'wasdo-store.json');
+
+interface ServerStoreData {
+  cafes: Record<string, unknown>[];
+  bookings: Record<string, unknown>[];
+}
+
+function loadStoreFromDisk(): ServerStoreData {
+  try {
+    if (!fs.existsSync(STORE_FILE)) {
+      return { cafes: [], bookings: [] };
+    }
+    const raw = fs.readFileSync(STORE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<ServerStoreData>;
+    return {
+      cafes: Array.isArray(parsed.cafes) ? parsed.cafes : [],
+      bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
+    };
+  } catch {
+    return { cafes: [], bookings: [] };
+  }
+}
+
+let store: ServerStoreData = loadStoreFromDisk();
+
+function persistStoreToDisk(): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpFile = `${STORE_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(store), 'utf8');
+    fs.renameSync(tmpFile, STORE_FILE);
+  } catch (err) {
+    console.error('Could not persist Wasdo store to disk:', err);
+  }
+}
 
 function getRazorpayCredentials(): { keyId: string; keySecret: string } | null {
   const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
@@ -28,10 +81,150 @@ function getRazorpayCredentials(): { keyId: string; keySecret: string } | null {
   return { keyId, keySecret };
 }
 
+function sortByCreatedAtDesc(items: Record<string, unknown>[]): Record<string, unknown>[] {
+  return [...items].sort((a, b) => {
+    const tA = typeof a.createdAt === 'string' ? new Date(a.createdAt).getTime() : 0;
+    const tB = typeof b.createdAt === 'string' ? new Date(b.createdAt).getTime() : 0;
+    return tB - tA;
+  });
+}
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '10mb' }));
+
+  // =========================================================================
+  // Shared Cafes & Bookings API (syncs live across all browser profiles/devices)
+  // =========================================================================
+  app.get('/api/cafes', (_req, res) => {
+    res.json({ cafes: sortByCreatedAtDesc(store.cafes) });
+  });
+
+  app.post('/api/cafes', (req, res) => {
+    const cafe = req.body as Record<string, unknown>;
+    if (
+      !cafe ||
+      typeof cafe !== 'object' ||
+      typeof cafe.id !== 'string' ||
+      !cafe.id.trim() ||
+      typeof cafe.name !== 'string' ||
+      !cafe.name.trim() ||
+      typeof cafe.city !== 'string' ||
+      !cafe.city.trim() ||
+      typeof cafe.area !== 'string' ||
+      !cafe.area.trim()
+    ) {
+      res.status(400).json({ error: 'Invalid cafe payload.' });
+      return;
+    }
+
+    const cleanId = cafe.id.trim().slice(0, 80);
+    const normalizedCafe: Record<string, unknown> = {
+      ...cafe,
+      id: cleanId,
+      name: cafe.name.trim().slice(0, 120),
+      city: cafe.city.trim().slice(0, 80),
+      area: cafe.area.trim().slice(0, 80),
+      ownerEmail:
+        typeof cafe.ownerEmail === 'string'
+          ? cafe.ownerEmail.trim().toLowerCase()
+          : '',
+      createdAt:
+        typeof cafe.createdAt === 'string'
+          ? cafe.createdAt
+          : new Date().toISOString(),
+    };
+
+    store.cafes = [
+      normalizedCafe,
+      ...store.cafes.filter((c) => c.id !== cleanId),
+    ];
+    persistStoreToDisk();
+
+    res.status(201).json({ ok: true, cafe: normalizedCafe });
+  });
+
+  app.get('/api/bookings', (_req, res) => {
+    res.json({ bookings: sortByCreatedAtDesc(store.bookings) });
+  });
+
+  app.post('/api/bookings', (req, res) => {
+    const booking = req.body as Record<string, unknown>;
+    if (
+      !booking ||
+      typeof booking !== 'object' ||
+      typeof booking.id !== 'string' ||
+      !booking.id.trim() ||
+      typeof booking.cafeId !== 'string' ||
+      !booking.cafeId.trim() ||
+      typeof booking.passCode !== 'string' ||
+      !booking.passCode.trim()
+    ) {
+      res.status(400).json({ error: 'Invalid booking payload.' });
+      return;
+    }
+
+    const cleanId = booking.id.trim().slice(0, 80);
+    const normalizedBooking: Record<string, unknown> = {
+      ...booking,
+      id: cleanId,
+      createdAt:
+        typeof booking.createdAt === 'string'
+          ? booking.createdAt
+          : new Date().toISOString(),
+    };
+
+    store.bookings = [
+      normalizedBooking,
+      ...store.bookings.filter((b) => b.id !== cleanId),
+    ];
+    persistStoreToDisk();
+
+    res.status(201).json({ ok: true, booking: normalizedBooking });
+  });
+
+  app.patch('/api/bookings/:id', (req, res) => {
+    const bookingId = String(req.params.id || '').trim();
+    const patch = req.body as Record<string, unknown>;
+    if (!bookingId || !patch || typeof patch !== 'object') {
+      res.status(400).json({ error: 'Invalid booking update.' });
+      return;
+    }
+
+    const idx = store.bookings.findIndex((b) => b.id === bookingId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Booking not found.' });
+      return;
+    }
+
+    const updates: Record<string, unknown> = {};
+    if (
+      typeof patch.bookingStatus === 'string' &&
+      VALID_BOOKING_STATUSES.has(patch.bookingStatus)
+    ) {
+      updates.bookingStatus = patch.bookingStatus;
+    }
+    if (
+      typeof patch.snackStatus === 'string' &&
+      VALID_SNACK_STATUSES.has(patch.snackStatus)
+    ) {
+      updates.snackStatus = patch.snackStatus;
+    }
+    if (typeof patch.cafeBalanceSettled === 'boolean') {
+      updates.cafeBalanceSettled = patch.cafeBalanceSettled;
+    }
+
+    const updatedBooking = { ...store.bookings[idx], ...updates };
+    store.bookings[idx] = updatedBooking;
+    persistStoreToDisk();
+
+    res.json({ ok: true, booking: updatedBooking });
+  });
+
+  // =========================================================================
+  // Payments API
+  // =========================================================================
 
   // Public payment config (never leaks RAZORPAY_KEY_SECRET)
   app.get('/api/payments/config', (_req, res) => {
@@ -60,9 +253,12 @@ async function startServer() {
     const cafeAmountInr = Number(body?.cafeAmountInr);
     const paymentOption =
       body?.paymentOption === 'pay_at_cafe' ? 'pay_at_cafe' : 'pay_now';
-    const cafeId = typeof body?.cafeId === 'string' ? body.cafeId.trim().slice(0, 64) : '';
+    const cafeId =
+      typeof body?.cafeId === 'string' ? body.cafeId.trim().slice(0, 64) : '';
     const cafeName =
-      typeof body?.cafeName === 'string' ? body.cafeName.trim().slice(0, 80) : 'Gaming Cafe';
+      typeof body?.cafeName === 'string'
+        ? body.cafeName.trim().slice(0, 80)
+        : 'Gaming Cafe';
     const seats =
       typeof body?.seats === 'string' ? body.seats.trim().slice(0, 80) : 'Station';
     const cafeRazorpayAccountId =

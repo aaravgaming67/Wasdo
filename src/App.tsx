@@ -78,6 +78,15 @@ export default function App() {
     }, 3000);
   }, []);
 
+  const refreshSharedData = useCallback(async () => {
+    const [loadedCafes, loadedBookings] = await Promise.all([
+      loadCafes(),
+      loadBookings(),
+    ]);
+    setCafes(loadedCafes);
+    setBookings(loadedBookings);
+  }, []);
+
   useEffect(() => {
     let active = true;
     Promise.all([loadCafes(), loadBookings()])
@@ -89,18 +98,32 @@ export default function App() {
       .finally(() => {
         if (active) setLoading(false);
       });
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshSharedData();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
     return () => {
       active = false;
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
       }
     };
-  }, []);
+  }, [refreshSharedData]);
 
   const ownerCafes = useMemo(() => {
     if (!currentUser || currentUser.role !== 'owner') return [];
+    const userEmail = currentUser.email.toLowerCase();
     return cafes.filter(
-      (c) => c.ownerId === currentUser.uid || c.ownerEmail === currentUser.email
+      (c) =>
+        c.ownerId === currentUser.uid ||
+        (c.ownerEmail || '').toLowerCase() === userEmail
     );
   }, [cafes, currentUser]);
 
@@ -127,6 +150,7 @@ export default function App() {
   const handleAuthenticated = (session: UserSession, isNewSignUp: boolean) => {
     setCurrentUser(session);
     setSelectedCafeId(null);
+    void refreshSharedData();
     if (session.role === 'owner') {
       setActiveTab('partner');
       if (isNewSignUp) {
@@ -164,6 +188,7 @@ export default function App() {
     if (tab !== 'explore') {
       setSelectedCafeId(null);
     }
+    void refreshSharedData();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
