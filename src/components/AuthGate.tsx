@@ -24,6 +24,12 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
         setError('Sign-in popup was closed. Tap Continue with Google to try again.');
       } else if (code === 'auth/popup-blocked') {
         setError('Popup was blocked by your browser. Please allow popups and try again.');
+      } else if (code === 'auth/unauthorized-domain') {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setError(
+          `Sign-in is not authorized for "${host}". Open the AI Studio Shared App link, or add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`
+        );
       } else {
         setError(
           err instanceof Error
