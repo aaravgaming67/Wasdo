@@ -12,6 +12,7 @@ interface ProfileViewProps {
   onSaveProfile: (
     updates: Partial<Pick<UserSession, 'name' | 'phone' | 'bio' | 'avatarUrl'>>
   ) => Promise<void>;
+  onSwitchRole: (nextRole: UserSession['role']) => Promise<void>;
   onUpdateCafe: (cafe: Cafe) => Promise<void>;
   onLogout: () => void;
 }
@@ -28,6 +29,7 @@ export function ProfileView({
   ownerCafes,
   loyaltyCards,
   onSaveProfile,
+  onSwitchRole,
   onUpdateCafe,
   onLogout,
 }: ProfileViewProps) {
@@ -182,14 +184,30 @@ export function ProfileView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onLogout}
-          className="min-h-[42px] px-4 py-2 rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] text-xs sm:text-sm font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-2 self-start sm:self-auto cursor-pointer"
-        >
-          <LogOut className="w-4 h-4" />
-          <span>Log Out</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() =>
+              void onSwitchRole(user.role === 'owner' ? 'gamer' : 'owner')
+            }
+            className="min-h-[42px] px-4 py-2 rounded-xl border border-[#111827] bg-white text-xs sm:text-sm font-medium text-[#111827] hover:bg-[#F8F9FA] inline-flex items-center gap-2 cursor-pointer"
+          >
+            <span>
+              {user.role === 'owner'
+                ? 'Switch to Gamer View'
+                : 'Switch to Cafe Owner'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            className="min-h-[42px] px-4 py-2 rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] text-xs sm:text-sm font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-2 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Log Out</span>
+          </button>
+        </div>
       </div>
 
       {uploadError && (

@@ -1,91 +1,36 @@
 import { useState } from 'react';
-import { Camera, Check } from 'lucide-react';
-import type { UserSession } from '../types/wasdo';
-import {
-  registerUserAccount,
-  signInUserAccount,
-} from '../services/wasdoStore';
-import { readUploadedImage } from '../lib/imageUpload';
+import { Check, Gamepad2, Store } from 'lucide-react';
+import type { UserRole, UserSession } from '../types/wasdo';
+import { signInWithGoogleAccount } from '../services/wasdoStore';
 
 interface AuthGateProps {
   onAuthenticated: (session: UserSession, isNewSignUp: boolean) => void;
 }
 
 export function AuthGate({ onAuthenticated }: AuthGateProps) {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [bio, setBio] = useState('');
-  const [avatarUrl, setAvatarUrl] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [isCafeOwner, setIsCafeOwner] = useState(false);
+  const [role, setRole] = useState<UserRole>('gamer');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
-  const handleSignUpAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleGoogleSignIn = async () => {
     setError('');
-    setUploadingPhoto(true);
-    try {
-      const compressed = await readUploadedImage(file, 800, 0.7);
-      setAvatarUrl(compressed);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not load photo.');
-    } finally {
-      setUploadingPhoto(false);
-      e.target.value = '';
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail || !password.trim()) {
-      setError('Please enter your email and password.');
-      return;
-    }
-    if (mode === 'signup') {
-      if (!name.trim()) {
-        setError('Please enter your full name.');
-        return;
-      }
-      if (phone.trim() && phone.replace(/\D/g, '').length < 10) {
-        setError('Please enter a valid 10-digit mobile number.');
-        return;
-      }
-    }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
-      return;
-    }
-
-    const role = isCafeOwner ? 'owner' : 'gamer';
     setLoading(true);
     try {
-      const session =
-        mode === 'signup'
-          ? await registerUserAccount({
-              name,
-              email: trimmedEmail,
-              password,
-              role,
-              phone,
-              bio,
-              avatarUrl,
-            })
-          : await signInUserAccount(trimmedEmail, password, role);
-      onAuthenticated(session, mode === 'signup');
+      const { session, isNewUser } = await signInWithGoogleAccount(role);
+      onAuthenticated(session, isNewUser);
     } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Authentication failed. Please check your details.'
-      );
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user') {
+        setError('Sign-in popup was closed. Tap Continue with Google to try again.');
+      } else if (code === 'auth/popup-blocked') {
+        setError('Popup was blocked by your browser. Please allow popups and try again.');
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not sign in with Google. Please try again.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -114,8 +59,9 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
               Pick your exact gaming seat and order snacks without leaving play
             </h1>
             <p className="text-base text-[#4B5563] leading-relaxed">
-              Verified RTX rigs, live seat maps across top gaming cafes, instant
-              Razorpay checkout in ₹, and a dedicated dashboard for cafe owners.
+              Verified RTX rigs, live seat maps across gaming cafes, instant UPI
+              or pay-at-cafe booking, per-cafe loyalty cards, and a live admin
+              dashboard for cafe owners.
             </p>
           </div>
 
@@ -143,266 +89,126 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
             </div>
             <div>
               <p className="font-mono text-sm font-semibold text-[#111827] tabular-nums">
-                In-Seat Menu
+                5-Visit Reward
               </p>
-              <p className="text-[#6B7280] mt-0.5">Delivered to your rig</p>
+              <p className="text-[#6B7280] mt-0.5">Free snack at your cafe</p>
             </div>
           </div>
         </div>
 
-        {/* Auth Form Column */}
+        {/* Auth Card Column */}
         <div className="lg:col-span-6 w-full max-w-md mx-auto">
           <div className="mb-6 lg:hidden">
             <h1 className="text-2xl font-bold tracking-tight text-[#111827]">
               Welcome to Wasdo
             </h1>
             <p className="mt-1 text-sm text-[#4B5563]">
-              Sign in or create an account to book gaming stations or manage your
-              cafe.
+              Sign in with Google to book gaming seats or manage your gaming
+              cafe live across all devices.
             </p>
           </div>
 
-          {/* Sign In / Sign Up Segmented Switch */}
-          <div
-            role="tablist"
-            aria-label="Authentication mode"
-            className="grid grid-cols-2 p-1 bg-[#F8F9FA] border border-[#E5E7EB] rounded-xl"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'signin'}
-              onClick={() => {
-                setMode('signin');
-                setError('');
-              }}
-              className={`min-h-[42px] rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                mode === 'signin'
-                  ? 'bg-white text-[#111827] border border-[#E5E7EB]'
-                  : 'text-[#6B7280] hover:text-[#111827] border border-transparent'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'signup'}
-              onClick={() => {
-                setMode('signup');
-                setError('');
-              }}
-              className={`min-h-[42px] rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                mode === 'signup'
-                  ? 'bg-white text-[#111827] border border-[#E5E7EB]'
-                  : 'text-[#6B7280] hover:text-[#111827] border border-transparent'
-              }`}
-            >
-              Sign Up
-            </button>
-          </div>
-
-          {/* Auth Card */}
-          <form
-            onSubmit={handleSubmit}
-            className="mt-4 p-5 sm:p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-4"
-          >
+          <div className="p-5 sm:p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-5">
             <div>
               <h2 className="text-lg font-semibold text-[#111827]">
-                {mode === 'signin'
-                  ? 'Sign in to your account'
-                  : 'Create your Wasdo account'}
+                Choose how you&apos;re using Wasdo
               </h2>
               <p className="text-xs text-[#6B7280] mt-0.5">
-                {mode === 'signin'
-                  ? 'Choose Gamer or Admin / Cafe Owner below.'
-                  : isCafeOwner
-                    ? 'Enter your owner details — cafe registration opens immediately after.'
-                    : 'Add your gamer details for faster station check-ins.'}
+                All registered cafes, live seat availability, and passes sync in
+                real time across every phone and account.
               </p>
             </div>
 
-            {mode === 'signup' && (
-              <>
-                {/* Profile Photo Picker */}
-                <div className="flex items-center gap-3.5">
-                  <div className="w-14 h-14 rounded-xl overflow-hidden border border-[#E5E7EB] bg-white flex items-center justify-center shrink-0">
-                    {avatarUrl ? (
-                      <img
-                        src={avatarUrl}
-                        alt="Profile preview"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Camera className="w-5 h-5 text-[#9CA3AF]" />
-                    )}
+            {/* Role Selector */}
+            <div className="space-y-2.5" role="radiogroup" aria-label="Account role">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={role === 'gamer'}
+                onClick={() => {
+                  setRole('gamer');
+                  setError('');
+                }}
+                className={`w-full p-4 rounded-xl border text-left flex items-start justify-between gap-3 transition-colors cursor-pointer ${
+                  role === 'gamer'
+                    ? 'bg-white border-[#111827]'
+                    : 'bg-white border-[#E5E7EB] hover:border-[#9CA3AF]'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                      role === 'gamer'
+                        ? 'bg-[#111827] text-white'
+                        : 'bg-[#F3F4F6] text-[#4B5563]'
+                    }`}
+                  >
+                    <Gamepad2 className="w-4 h-4" />
                   </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <label className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer">
-                        <span>
-                          {uploadingPhoto
-                            ? 'Processing...'
-                            : avatarUrl
-                              ? 'Change Photo'
-                              : 'Upload Profile Photo'}
-                        </span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleSignUpAvatar}
-                          className="sr-only"
-                        />
-                      </label>
-                      {avatarUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setAvatarUrl('')}
-                          className="text-xs text-[#6B7280] hover:text-[#B91C1C] cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-[#6B7280]">
-                      Optional · Auto-resized for fast saving
+                  <div>
+                    <p className="text-sm font-semibold text-[#111827]">Gamer</p>
+                    <p className="text-xs text-[#6B7280] mt-0.5">
+                      Browse gaming cafes, pick exact PCs or consoles, earn free
+                      snacks
                     </p>
                   </div>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="auth-name"
-                      className="block text-xs font-medium text-[#374151] mb-1"
-                    >
-                      Full Name *
-                    </label>
-                    <input
-                      id="auth-name"
-                      type="text"
-                      autoComplete="name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="e.g. Aarav Kudva"
-                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#111827]"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="auth-phone"
-                      className="block text-xs font-medium text-[#374151] mb-1"
-                    >
-                      Mobile Number
-                    </label>
-                    <input
-                      id="auth-phone"
-                      type="tel"
-                      autoComplete="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+91 98765 43210"
-                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#111827] tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="auth-bio"
-                    className="block text-xs font-medium text-[#374151] mb-1"
-                  >
-                    {isCafeOwner
-                      ? 'Owner Bio / Role (optional)'
-                      : 'Favorite Games / Gamer Tag (optional)'}
-                  </label>
-                  <input
-                    id="auth-bio"
-                    type="text"
-                    value={bio}
-                    onChange={(e) => setBio(e.target.value)}
-                    placeholder={
-                      isCafeOwner
-                        ? 'e.g. Founder at Pulse Esports, Bengaluru'
-                        : 'e.g. Valorant, CS2 · Prefers 240Hz+'
-                    }
-                    className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#111827]"
-                  />
-                </div>
-              </>
-            )}
-
-            <div>
-              <label
-                htmlFor="auth-email"
-                className="block text-xs font-medium text-[#374151] mb-1"
-              >
-                Email Address *
-              </label>
-              <input
-                id="auth-email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#111827]"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="auth-password"
-                className="block text-xs font-medium text-[#374151] mb-1"
-              >
-                Password *
-              </label>
-              <input
-                id="auth-password"
-                type="password"
-                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimum 6 characters"
-                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#111827]"
-              />
-            </div>
-
-            {/* Admin / Cafe Owner Checkbox */}
-            <label
-              htmlFor="auth-owner-checkbox"
-              className="flex items-start gap-3 p-3.5 bg-white border border-[#E5E7EB] rounded-xl cursor-pointer select-none hover:border-[#111827] transition-colors"
-            >
-              <span className="relative flex items-center justify-center mt-0.5">
-                <input
-                  id="auth-owner-checkbox"
-                  type="checkbox"
-                  checked={isCafeOwner}
-                  onChange={(e) => setIsCafeOwner(e.target.checked)}
-                  className="peer sr-only"
-                />
                 <span
-                  className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
-                    isCafeOwner
+                  className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
+                    role === 'gamer'
                       ? 'bg-[#111827] border-[#111827] text-white'
-                      : 'bg-white border-[#9CA3AF] text-transparent'
+                      : 'border-[#D1D5DB] text-transparent'
                   }`}
                 >
-                  <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                  <Check className="w-3 h-3" strokeWidth={2.5} />
                 </span>
-              </span>
-              <span className="text-left">
-                <span className="block text-sm font-medium text-[#111827]">
-                  Admin / Cafe Owner
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={role === 'owner'}
+                onClick={() => {
+                  setRole('owner');
+                  setError('');
+                }}
+                className={`w-full p-4 rounded-xl border text-left flex items-start justify-between gap-3 transition-colors cursor-pointer ${
+                  role === 'owner'
+                    ? 'bg-white border-[#111827]'
+                    : 'bg-white border-[#E5E7EB] hover:border-[#9CA3AF]'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                      role === 'owner'
+                        ? 'bg-[#111827] text-white'
+                        : 'bg-[#F3F4F6] text-[#4B5563]'
+                    }`}
+                  >
+                    <Store className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-[#111827]">
+                      Admin / Cafe Owner
+                    </p>
+                    <p className="text-xs text-[#6B7280] mt-0.5">
+                      Register your gaming cafe, track live booked seats, manage
+                      payouts
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
+                    role === 'owner'
+                      ? 'bg-[#111827] border-[#111827] text-white'
+                      : 'border-[#D1D5DB] text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3" strokeWidth={2.5} />
                 </span>
-                <span className="block text-xs text-[#6B7280] mt-0.5">
-                  {mode === 'signup'
-                    ? 'Register your gaming cafe and open the onboarding wizard'
-                    : 'Sign in directly to your Cafe Admin Dashboard'}
-                </span>
-              </span>
-            </label>
+              </button>
+            </div>
 
             {error && (
               <p role="alert" className="text-xs font-medium text-[#B91C1C]">
@@ -411,21 +217,35 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
             )}
 
             <button
-              type="submit"
-              disabled={loading || uploadingPhoto}
-              className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer disabled:opacity-60"
+              type="button"
+              disabled={loading}
+              onClick={handleGoogleSignIn}
+              className="w-full h-12 px-4 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2.5"
             >
-              {loading
-                ? 'Please wait...'
-                : mode === 'signup'
-                  ? isCafeOwner
-                    ? 'Sign Up & Register Cafe'
-                    : 'Create Gamer Account'
-                  : isCafeOwner
-                    ? 'Sign In to Admin Dashboard'
-                    : 'Sign In to Wasdo'}
+              <svg
+                className="w-4 h-4 shrink-0"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path
+                  fill="#FFFFFF"
+                  d="M21.35 11.1H12v2.98h5.35c-.23 1.4-1.64 4.1-5.35 4.1-3.22 0-5.85-2.67-5.85-5.96S8.78 6.26 12 6.26c1.83 0 3.06.78 3.76 1.45l2.56-2.48C16.68 3.7 14.55 2.75 12 2.75 6.89 2.75 2.75 6.89 2.75 12S6.89 21.25 12 21.25c6.93 0 9.6-4.86 9.6-7.38 0-.5-.05-.88-.12-1.27z"
+                />
+              </svg>
+              <span>
+                {loading
+                  ? 'Signing in...'
+                  : role === 'owner'
+                    ? 'Continue with Google as Cafe Owner'
+                    : 'Continue with Google as Gamer'}
+              </span>
             </button>
-          </form>
+
+            <p className="text-[11px] text-[#6B7280] text-center">
+              You can switch between Gamer and Cafe Owner mode anytime in your
+              Profile.
+            </p>
+          </div>
         </div>
       </main>
     </div>

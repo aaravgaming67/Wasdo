@@ -1,622 +1,860 @@
 import {
   collection,
   doc,
-  getDocs,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithPopup,
   signOut,
-  updateProfile,
+  type User,
 } from 'firebase/auth';
-import { auth, db } from '../lib/firebase';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../lib/firebase';
 import type {
   Booking,
   BookingStatus,
   Cafe,
+  SeatLock,
   SnackOrderStatus,
   UserRole,
   UserSession,
 } from '../types/wasdo';
 
-const CAFES_KEY = 'wasdo_v3_cafes';
-const BOOKINGS_KEY = 'wasdo_v3_bookings';
-const USER_SESSION_KEY = 'wasdo_v3_user_session';
-const LOCAL_USERS_KEY = 'wasdo_v3_local_users';
-const PROFILES_MAP_KEY = 'wasdo_v3_profiles';
-const FRESH_RESET_MARKER = 'wasdo_v3_fresh_initialized';
+const PREFERRED_ROLE_KEY = 'wasdo_preferred_role';
 
-const LEGACY_KEYS = [
-  'wasdo_cafes_v1',
-  'wasdo_bookings_v1',
-  'wasdo_owner_session_v1',
-  'wasdo_local_owners_v1',
-  'wasdo_user_session_v2',
-  'wasdo_local_users_v2',
-  'wasdo_profiles_v2',
-];
+function timestampToIso(value: unknown): string {
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as { toDate?: unknown }).toDate === 'function'
+  ) {
+    return (value as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value;
+  }
+  return new Date().toISOString();
+}
 
-function ensureFreshStorage(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (!localStorage.getItem(FRESH_RESET_MARKER)) {
-      for (const key of LEGACY_KEYS) {
-        localStorage.removeItem(key);
-      }
-      localStorage.setItem(FRESH_RESET_MARKER, '1');
+function clampString(val: string | undefined, maxLen: number): string {
+  return (val || '').trim().slice(0, maxLen);
+}
+
+function stripUndefinedFields<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      result[key] = value;
     }
+  }
+  return result;
+}
+
+export function getPreferredRole(): UserRole {
+  try {
+    const saved = localStorage.getItem(PREFERRED_ROLE_KEY);
+    return saved === 'owner' ? 'owner' : 'gamer';
+  } catch {
+    return 'gamer';
+  }
+}
+
+export function setPreferredRole(role: UserRole): void {
+  try {
+    localStorage.setItem(PREFERRED_ROLE_KEY, role);
   } catch {
     // Ignore storage restrictions
   }
 }
 
-ensureFreshStorage();
+async function ensureUserProfileDoc(
+  firebaseUser: User,
+  requestedRole?: UserRole
+): Promise<UserSession> {
+  const userPath = `users/${firebaseUser.uid}`;
+  const userRef = doc(db, 'users', firebaseUser.uid);
 
-interface LocalUserRecord {
-  uid: string;
-  email: string;
-  name: string;
-  role: UserRole;
-  phone?: string;
-  bio?: string;
-  avatarUrl?: string;
-  passwordHash: string;
-}
+  let existingData: Record<string, unknown> | null = null;
+  try {
+    const snap = await getDoc(userRef);
+    if (snap.exists()) {
+      existingData = snap.data() as Record<string, unknown>;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
 
-interface StoredProfile {
-  name?: string;
-  phone?: string;
-  bio?: string;
-  avatarUrl?: string;
-  role?: UserRole;
-}
+  const email = clampString(firebaseUser.email || '', 254);
+  const fallbackName =
+    clampString(firebaseUser.displayName || '', 120) ||
+    clampString(email.split('@')[0] || 'Wasdo User', 120);
 
-export interface RegisterDetails {
-  name: string;
-  email: string;
-  password: string;
-  role: UserRole;
-  phone?: string;
-  bio?: string;
-  avatarUrl?: string;
-}
+  if (!existingData) {
+    const role: UserRole = requestedRole || getPreferredRole();
+    const avatar = clampString(firebaseUser.photoURL || '', 200000);
+    const payload = stripUndefinedFields({
+      uid: firebaseUser.uid,
+      email,
+      name: fallbackName,
+      accountRole: role,
+      phone: '',
+      bio: '',
+      avatarUrl: avatar || undefined,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = window.setTimeout(() => {
-      reject(new Error('REQUEST_TIMEOUT'));
-    }, ms);
-    promise
-      .then((val) => {
-        window.clearTimeout(timer);
-        resolve(val);
-      })
-      .catch((err) => {
-        window.clearTimeout(timer);
-        reject(err);
+    try {
+      await setDoc(userRef, payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
+
+    setPreferredRole(role);
+    return {
+      uid: firebaseUser.uid,
+      email,
+      name: fallbackName,
+      role,
+      phone: '',
+      bio: '',
+      avatarUrl: avatar || '',
+      isFirebaseAuth: true,
+    };
+  }
+
+  const storedRole: UserRole =
+    existingData.accountRole === 'owner' ? 'owner' : 'gamer';
+  const finalRole: UserRole = requestedRole || storedRole;
+
+  if (requestedRole && requestedRole !== storedRole) {
+    try {
+      await updateDoc(userRef, {
+        accountRole: requestedRole,
+        updatedAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
+    }
+  }
+
+  setPreferredRole(finalRole);
+  return {
+    uid: firebaseUser.uid,
+    email: typeof existingData.email === 'string' ? existingData.email : email,
+    name:
+      typeof existingData.name === 'string' && existingData.name.trim()
+        ? existingData.name
+        : fallbackName,
+    role: finalRole,
+    phone: typeof existingData.phone === 'string' ? existingData.phone : '',
+    bio: typeof existingData.bio === 'string' ? existingData.bio : '',
+    avatarUrl:
+      typeof existingData.avatarUrl === 'string'
+        ? existingData.avatarUrl
+        : firebaseUser.photoURL || '',
+    isFirebaseAuth: true,
+  };
+}
+
+export async function signInWithGoogleAccount(
+  role: UserRole
+): Promise<{ session: UserSession; isNewUser: boolean }> {
+  setPreferredRole(role);
+  const credential = await signInWithPopup(auth, googleProvider);
+  const userRef = doc(db, 'users', credential.user.uid);
+
+  let existed = false;
+  try {
+    const snap = await getDoc(userRef);
+    existed = snap.exists();
+  } catch {
+    existed = false;
+  }
+
+  const session = await ensureUserProfileDoc(credential.user, role);
+  return { session, isNewUser: !existed };
+}
+
+export function subscribeAuthState(
+  callback: (state: { authReady: boolean; session: UserSession | null }) => void
+): Unsubscribe {
+  return onAuthStateChanged(auth, async (firebaseUser) => {
+    if (!firebaseUser) {
+      callback({ authReady: true, session: null });
+      return;
+    }
+
+    try {
+      const session = await ensureUserProfileDoc(firebaseUser);
+      callback({ authReady: true, session });
+    } catch (err) {
+      console.error('Could not hydrate user profile:', err);
+      callback({
+        authReady: true,
+        session: {
+          uid: firebaseUser.uid,
+          email: firebaseUser.email || '',
+          name:
+            firebaseUser.displayName ||
+            (firebaseUser.email || 'Wasdo User').split('@')[0],
+          role: getPreferredRole(),
+          avatarUrl: firebaseUser.photoURL || '',
+          isFirebaseAuth: true,
+        },
+      });
+    }
   });
 }
 
-function readLocal<T>(key: string, fallback: T): T {
+export async function signOutUserAccount(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function updateUserProfile(
+  session: UserSession,
+  updates: Partial<
+    Pick<UserSession, 'name' | 'phone' | 'bio' | 'avatarUrl' | 'role'>
+  >
+): Promise<UserSession> {
+  const uid = auth.currentUser?.uid || session.uid;
+  const userPath = `users/${uid}`;
+  const userRef = doc(db, 'users', uid);
+
+  const nextName = clampString(updates.name ?? session.name, 120) || session.name;
+  const nextPhone = clampString(updates.phone ?? session.phone, 24);
+  const nextBio = clampString(updates.bio ?? session.bio, 240);
+  const nextAvatar = clampString(updates.avatarUrl ?? session.avatarUrl, 200000);
+  const nextRole: UserRole = updates.role ?? session.role;
+
+  const updatePayload = stripUndefinedFields({
+    name: nextName,
+    phone: nextPhone,
+    bio: nextBio,
+    avatarUrl: nextAvatar,
+    accountRole: nextRole,
+    updatedAt: serverTimestamp(),
+  });
+
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
+    await updateDoc(userRef, updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
+
+  setPreferredRole(nextRole);
+  return {
+    ...session,
+    name: nextName,
+    phone: nextPhone,
+    bio: nextBio,
+    avatarUrl: nextAvatar,
+    role: nextRole,
+  };
 }
 
-function writeLocal<T>(key: string, value: T): boolean {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-    return true;
-  } catch {
-    return false;
-  }
+// =============================================================================
+// Cafes (Live Cloud Firestore Sync Across All Devices & Accounts)
+// =============================================================================
+
+function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
+  const pcSpecsRaw = (raw.pcSpecs || {}) as Record<string, unknown>;
+  const payoutRaw = (raw.payoutDetails || {}) as Record<string, unknown>;
+
+  return {
+    id: typeof raw.id === 'string' ? raw.id : docId,
+    name: typeof raw.name === 'string' ? raw.name : 'Gaming Cafe',
+    city: typeof raw.city === 'string' ? raw.city : '',
+    area: typeof raw.area === 'string' ? raw.area : '',
+    address: typeof raw.address === 'string' ? raw.address : '',
+    openHours: typeof raw.openHours === 'string' ? raw.openHours : '',
+    description: typeof raw.description === 'string' ? raw.description : undefined,
+    hourlyPcPrice: Number(raw.hourlyPcPrice) || 100,
+    pcSpecs: {
+      gpu: typeof pcSpecsRaw.gpu === 'string' ? pcSpecsRaw.gpu : '',
+      cpu: typeof pcSpecsRaw.cpu === 'string' ? pcSpecsRaw.cpu : '',
+      ram: typeof pcSpecsRaw.ram === 'string' ? pcSpecsRaw.ram : '',
+      monitorHz: Number(pcSpecsRaw.monitorHz) || 144,
+      monitorDetails:
+        typeof pcSpecsRaw.monitorDetails === 'string'
+          ? pcSpecsRaw.monitorDetails
+          : undefined,
+      pcCount: Number(pcSpecsRaw.pcCount) || 1,
+    },
+    hasConsoles: Boolean(raw.hasConsoles),
+    consoles: Array.isArray(raw.consoles) ? (raw.consoles as Cafe['consoles']) : [],
+    snacks: Array.isArray(raw.snacks) ? (raw.snacks as Cafe['snacks']) : [],
+    payoutDetails: {
+      payoutMethod: payoutRaw.payoutMethod === 'bank' ? 'bank' : 'upi',
+      accountHolderName:
+        typeof payoutRaw.accountHolderName === 'string'
+          ? payoutRaw.accountHolderName
+          : '',
+      upiId: typeof payoutRaw.upiId === 'string' ? payoutRaw.upiId : undefined,
+      bankAccountNumber:
+        typeof payoutRaw.bankAccountNumber === 'string'
+          ? payoutRaw.bankAccountNumber
+          : undefined,
+      ifscCode:
+        typeof payoutRaw.ifscCode === 'string' ? payoutRaw.ifscCode : undefined,
+      bankName:
+        typeof payoutRaw.bankName === 'string' ? payoutRaw.bankName : undefined,
+      razorpayAccountId:
+        typeof payoutRaw.razorpayAccountId === 'string'
+          ? payoutRaw.razorpayAccountId
+          : undefined,
+    },
+    imageUrl: typeof raw.imageUrl === 'string' ? raw.imageUrl : undefined,
+    ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : '',
+    isListed: raw.isListed !== false,
+    createdAt: timestampToIso(raw.createdAt),
+  };
 }
 
-function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] {
-  const map = new Map<string, T>();
-  for (const item of secondary) {
-    map.set(item.id, item);
-  }
-  for (const item of primary) {
-    map.set(item.id, item);
-  }
-  return Array.from(map.values());
-}
+function sanitizeCafeMutableFields(cafe: Cafe): Record<string, unknown> {
+  const pcSpecs = stripUndefinedFields({
+    gpu: clampString(cafe.pcSpecs.gpu, 120) || 'Gaming GPU',
+    cpu: clampString(cafe.pcSpecs.cpu, 120) || 'Gaming CPU',
+    ram: clampString(cafe.pcSpecs.ram, 60) || '16GB',
+    monitorHz: Math.max(60, Math.min(1000, Math.round(Number(cafe.pcSpecs.monitorHz) || 144))),
+    monitorDetails: cafe.pcSpecs.monitorDetails
+      ? clampString(cafe.pcSpecs.monitorDetails, 120)
+      : undefined,
+    pcCount: Math.max(1, Math.min(500, Math.round(Number(cafe.pcSpecs.pcCount) || 1))),
+  });
 
-function getProfileOverride(email: string): StoredProfile {
-  const map = readLocal<Record<string, StoredProfile>>(PROFILES_MAP_KEY, {});
-  return map[email.toLowerCase()] || {};
-}
+  const payoutDetails = stripUndefinedFields({
+    payoutMethod: cafe.payoutDetails.payoutMethod === 'bank' ? 'bank' : 'upi',
+    accountHolderName:
+      clampString(cafe.payoutDetails.accountHolderName, 120) ||
+      clampString(cafe.name, 120),
+    upiId: cafe.payoutDetails.upiId
+      ? clampString(cafe.payoutDetails.upiId, 100)
+      : undefined,
+    bankAccountNumber: cafe.payoutDetails.bankAccountNumber
+      ? clampString(cafe.payoutDetails.bankAccountNumber, 32)
+      : undefined,
+    ifscCode: cafe.payoutDetails.ifscCode
+      ? clampString(cafe.payoutDetails.ifscCode, 20)
+      : undefined,
+    bankName: cafe.payoutDetails.bankName
+      ? clampString(cafe.payoutDetails.bankName, 100)
+      : undefined,
+    razorpayAccountId: cafe.payoutDetails.razorpayAccountId
+      ? clampString(cafe.payoutDetails.razorpayAccountId, 40)
+      : undefined,
+  });
 
-function saveProfileOverride(email: string, profile: StoredProfile): void {
-  const map = readLocal<Record<string, StoredProfile>>(PROFILES_MAP_KEY, {});
-  map[email.toLowerCase()] = { ...map[email.toLowerCase()], ...profile };
-  writeLocal(PROFILES_MAP_KEY, map);
-}
-
-function stripUndefined<T>(obj: T): T {
-  return JSON.parse(JSON.stringify(obj)) as T;
-}
-
-async function fetchJsonWithTimeout<T>(
-  url: string,
-  options: RequestInit = {},
-  timeoutMs = 3500
-): Promise<T | null> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      ...options,
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
-function writeCafesLocal(cafes: Cafe[]): void {
-  if (writeLocal(CAFES_KEY, cafes)) return;
-  // If localStorage quota is tight due to large images, keep core cafe records cached
-  const slim = cafes.map((c) => ({
-    ...c,
-    galleryImages: undefined,
-    imageUrl: c.imageUrl && c.imageUrl.length > 120_000 ? undefined : c.imageUrl,
+  const consoles = (cafe.consoles || []).slice(0, 20).map((c) => ({
+    id: clampString(c.id, 80) || `con-${Date.now()}`,
+    name: clampString(c.name, 80),
+    pricePerHour: Math.max(1, Math.min(50000, Math.round(Number(c.pricePerHour) || 100))),
+    count: Math.max(1, Math.min(50, Math.round(Number(c.count) || 1))),
   }));
-  writeLocal(CAFES_KEY, slim);
+
+  const snacks = (cafe.snacks || []).slice(0, 60).map((s) =>
+    stripUndefinedFields({
+      id: clampString(s.id, 80) || `snk-${Date.now()}`,
+      name: clampString(s.name, 80),
+      category: s.category,
+      price: Math.max(1, Math.min(20000, Math.round(Number(s.price) || 50))),
+      description: s.description ? clampString(s.description, 160) : undefined,
+      inStock: s.inStock !== false,
+    })
+  );
+
+  const safeImageUrl =
+    cafe.imageUrl && cafe.imageUrl.length <= 250000 ? cafe.imageUrl : undefined;
+
+  return stripUndefinedFields({
+    name: clampString(cafe.name, 120),
+    city: clampString(cafe.city, 80),
+    area: clampString(cafe.area, 80),
+    address: clampString(cafe.address || `${cafe.area}, ${cafe.city}`, 240),
+    openHours: clampString(cafe.openHours || '10:00 AM – 11:00 PM', 80),
+    description: cafe.description ? clampString(cafe.description, 600) : undefined,
+    hourlyPcPrice: Math.max(1, Math.min(50000, Math.round(Number(cafe.hourlyPcPrice) || 100))),
+    pcSpecs,
+    hasConsoles: Boolean(cafe.hasConsoles && consoles.length > 0),
+    consoles,
+    snacks,
+    payoutDetails,
+    imageUrl: safeImageUrl,
+    isListed: true,
+  });
 }
 
-export async function loadCafes(): Promise<Cafe[]> {
-  const localCafes = readLocal<Cafe[]>(CAFES_KEY, []);
-  let merged = [...localCafes];
-  const serverIds = new Set<string>();
-
-  // 1. Primary shared source: live Wasdo Express server API (shared across all profiles & devices)
-  const serverData = await fetchJsonWithTimeout<{ cafes?: Cafe[] }>(
-    '/api/cafes',
-    { cache: 'no-store' },
-    3500
+export function subscribeListedCafes(
+  onData: (cafes: Cafe[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'cafes';
+  const q = query(
+    collection(db, path),
+    where('isListed', '==', true),
+    limit(50)
   );
-  if (serverData && Array.isArray(serverData.cafes)) {
-    for (const c of serverData.cafes) {
-      if (c?.id) serverIds.add(c.id);
-    }
-    merged = mergeById(serverData.cafes, merged);
 
-    // Auto-sync any previously registered local-only cafes up to the shared server
-    for (const localCafe of localCafes) {
-      if (localCafe?.id && !serverIds.has(localCafe.id)) {
-        void fetchJsonWithTimeout(
-          '/api/cafes',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(stripUndefined(localCafe)),
-          },
-          4000
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const cafes = snapshot.docs
+        .map((d) => mapDocToCafe(d.id, d.data() as Record<string, unknown>))
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
         );
+      onData(cafes);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped as Error);
       }
     }
+  );
+}
+
+export async function createCafeInCloud(cafe: Cafe): Promise<Cafe> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to register a gaming cafe.');
   }
 
-  // 2. Secondary cloud mirror: Firebase Firestore (when configured with open rules)
+  const safeId = clampString(cafe.id, 128).replace(/[^a-zA-Z0-9_-]/g, '') || `cafe-${Date.now()}`;
+  const path = `cafes/${safeId}`;
+  const mutable = sanitizeCafeMutableFields(cafe);
+
+  const payload = {
+    ...mutable,
+    id: safeId,
+    ownerId: uid,
+    isListed: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    const snapshot = await withTimeout(getDocs(collection(db, 'cafes')), 1800);
-    if (!snapshot.empty) {
-      const remoteCafes = snapshot.docs.map((d) => d.data() as Cafe);
-      merged = mergeById(merged, remoteCafes);
-    }
-  } catch {
-    // Firestore unavailable or rules not yet configured; server & local state used.
+    await setDoc(doc(db, 'cafes', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 
-  merged.sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-  );
-  writeCafesLocal(merged);
-  return merged;
+  return {
+    ...cafe,
+    id: safeId,
+    ownerId: uid,
+    isListed: true,
+    createdAt: new Date().toISOString(),
+  };
 }
 
-export async function saveCafe(cafe: Cafe): Promise<Cafe> {
-  const cleanCafe = stripUndefined(cafe);
-  const existing = readLocal<Cafe[]>(CAFES_KEY, []);
-  const updated = [cleanCafe, ...existing.filter((c) => c.id !== cleanCafe.id)];
-  writeCafesLocal(updated);
+export async function updateCafeInCloud(cafe: Cafe): Promise<Cafe> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to update your cafe.');
+  }
 
-  // Persist to shared server immediately so other profiles & devices see this cafe live
-  await fetchJsonWithTimeout(
-    '/api/cafes',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cleanCafe),
+  const path = `cafes/${cafe.id}`;
+  const mutable = sanitizeCafeMutableFields(cafe);
+
+  try {
+    await updateDoc(doc(db, 'cafes', cafe.id), {
+      ...mutable,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  return cafe;
+}
+
+// =============================================================================
+// Bookings & Zero-PII SeatLocks (Live Cloud Firestore Sync)
+// =============================================================================
+
+function mapDocToBooking(docId: string, raw: Record<string, unknown>): Booking {
+  return {
+    id: typeof raw.id === 'string' ? raw.id : docId,
+    passCode: typeof raw.passCode === 'string' ? raw.passCode : 'WSD-0000',
+    cafeId: typeof raw.cafeId === 'string' ? raw.cafeId : '',
+    cafeOwnerId: typeof raw.cafeOwnerId === 'string' ? raw.cafeOwnerId : undefined,
+    cafeName: typeof raw.cafeName === 'string' ? raw.cafeName : 'Gaming Cafe',
+    cafeLocation: typeof raw.cafeLocation === 'string' ? raw.cafeLocation : '',
+    gamerId: typeof raw.gamerId === 'string' ? raw.gamerId : undefined,
+    gamerName: typeof raw.gamerName === 'string' ? raw.gamerName : 'Gamer',
+    gamerPhone: typeof raw.gamerPhone === 'string' ? raw.gamerPhone : '',
+    stationType:
+      raw.stationType === 'console' || raw.stationType === 'mixed'
+        ? raw.stationType
+        : 'pc',
+    stationLabel: typeof raw.stationLabel === 'string' ? raw.stationLabel : '',
+    seatAssigned: typeof raw.seatAssigned === 'string' ? raw.seatAssigned : '',
+    selectedSeats: Array.isArray(raw.selectedSeats)
+      ? (raw.selectedSeats as string[])
+      : [],
+    quantity: Number(raw.quantity) || 1,
+    hourlyRate: Number(raw.hourlyRate) || 100,
+    date: typeof raw.date === 'string' ? raw.date : '',
+    timeSlot: typeof raw.timeSlot === 'string' ? raw.timeSlot : '',
+    durationHours: Number(raw.durationHours) || 1,
+    stationSubtotal: Number(raw.stationSubtotal) || 0,
+    snacks: Array.isArray(raw.snacks) ? (raw.snacks as Booking['snacks']) : [],
+    snacksSubtotal: Number(raw.snacksSubtotal) || 0,
+    loyaltyRewardSnackId:
+      typeof raw.loyaltyRewardSnackId === 'string'
+        ? raw.loyaltyRewardSnackId
+        : undefined,
+    loyaltyRewardSnackName:
+      typeof raw.loyaltyRewardSnackName === 'string'
+        ? raw.loyaltyRewardSnackName
+        : undefined,
+    loyaltyDiscountAmount:
+      typeof raw.loyaltyDiscountAmount === 'number'
+        ? raw.loyaltyDiscountAmount
+        : undefined,
+    platformFee: Number(raw.platformFee) || 5,
+    cafePayoutAmount: Number(raw.cafePayoutAmount) || 0,
+    totalAmount: Number(raw.totalAmount) || 5,
+    amountPaidNow: Number(raw.amountPaidNow) || 5,
+    balanceDueAtCafe: Number(raw.balanceDueAtCafe) || 0,
+    cafeBalanceSettled: Boolean(raw.cafeBalanceSettled),
+    paymentId: typeof raw.paymentId === 'string' ? raw.paymentId : '',
+    platformFeeUtr:
+      typeof raw.platformFeeUtr === 'string' ? raw.platformFeeUtr : undefined,
+    cafePaymentUtr:
+      typeof raw.cafePaymentUtr === 'string' ? raw.cafePaymentUtr : undefined,
+    paymentMode:
+      raw.paymentMode === 'razorpay_split' || raw.paymentMode === 'pay_at_cafe'
+        ? raw.paymentMode
+        : 'direct_upi',
+    paymentMethod:
+      raw.paymentMethod === 'card' ||
+      raw.paymentMethod === 'wallet' ||
+      raw.paymentMethod === 'razorpay'
+        ? raw.paymentMethod
+        : 'upi',
+    paymentDetail: typeof raw.paymentDetail === 'string' ? raw.paymentDetail : '',
+    bookingStatus:
+      raw.bookingStatus === 'checked-in' ||
+      raw.bookingStatus === 'completed' ||
+      raw.bookingStatus === 'cancelled'
+        ? raw.bookingStatus
+        : 'confirmed',
+    snackStatus:
+      raw.snackStatus === 'pending' ||
+      raw.snackStatus === 'preparing' ||
+      raw.snackStatus === 'delivered'
+        ? raw.snackStatus
+        : 'none',
+    createdAt: timestampToIso(raw.createdAt),
+  };
+}
+
+export function subscribeUserBookings(
+  uid: string,
+  onData: (bookings: Booking[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const gamerMap = new Map<string, Booking>();
+  const ownerMap = new Map<string, Booking>();
+
+  const emitMerged = () => {
+    const combined = new Map<string, Booking>();
+    for (const [k, v] of gamerMap) combined.set(k, v);
+    for (const [k, v] of ownerMap) combined.set(k, v);
+    const list = Array.from(combined.values()).sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    onData(list);
+  };
+
+  const gamerQ = query(
+    collection(db, 'bookings'),
+    where('gamerId', '==', uid),
+    limit(100)
+  );
+  const ownerQ = query(
+    collection(db, 'bookings'),
+    where('cafeOwnerId', '==', uid),
+    limit(100)
+  );
+
+  const unsubGamer = onSnapshot(
+    gamerQ,
+    (snap) => {
+      gamerMap.clear();
+      for (const d of snap.docs) {
+        gamerMap.set(d.id, mapDocToBooking(d.id, d.data() as Record<string, unknown>));
+      }
+      emitMerged();
     },
-    4500
-  );
-
-  // Also mirror to Firestore in background
-  void setDoc(doc(db, 'cafes', cleanCafe.id), cleanCafe).catch(() => {});
-  return cleanCafe;
-}
-
-export async function loadBookings(): Promise<Booking[]> {
-  const localBookings = readLocal<Booking[]>(BOOKINGS_KEY, []);
-  let merged = [...localBookings];
-  const serverIds = new Set<string>();
-
-  // 1. Primary shared source: live Wasdo Express server API
-  const serverData = await fetchJsonWithTimeout<{ bookings?: Booking[] }>(
-    '/api/bookings',
-    { cache: 'no-store' },
-    3500
-  );
-  if (serverData && Array.isArray(serverData.bookings)) {
-    for (const b of serverData.bookings) {
-      if (b?.id) serverIds.add(b.id);
-    }
-    merged = mergeById(serverData.bookings, merged);
-
-    // Auto-sync any local-only bookings up to the shared server
-    for (const localBooking of localBookings) {
-      if (localBooking?.id && !serverIds.has(localBooking.id)) {
-        void fetchJsonWithTimeout(
-          '/api/bookings',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(stripUndefined(localBooking)),
-          },
-          4000
-        );
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'bookings');
+      } catch (wrapped) {
+        onError?.(wrapped as Error);
       }
     }
-  }
-
-  // 2. Secondary cloud mirror: Firebase Firestore
-  try {
-    const snapshot = await withTimeout(getDocs(collection(db, 'bookings')), 1800);
-    if (!snapshot.empty) {
-      const remoteBookings = snapshot.docs.map((d) => d.data() as Booking);
-      merged = mergeById(merged, remoteBookings);
-    }
-  } catch {
-    // Server & local state used when Firestore rules are not configured.
-  }
-
-  merged.sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
-  writeLocal(BOOKINGS_KEY, merged);
-  return merged;
+
+  const unsubOwner = onSnapshot(
+    ownerQ,
+    (snap) => {
+      ownerMap.clear();
+      for (const d of snap.docs) {
+        ownerMap.set(d.id, mapDocToBooking(d.id, d.data() as Record<string, unknown>));
+      }
+      emitMerged();
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'bookings');
+      } catch (wrapped) {
+        onError?.(wrapped as Error);
+      }
+    }
+  );
+
+  return () => {
+    unsubGamer();
+    unsubOwner();
+  };
 }
 
-export async function createBooking(booking: Booking): Promise<Booking> {
-  const cleanBooking = stripUndefined(booking);
-  const existing = readLocal<Booking[]>(BOOKINGS_KEY, []);
-  const updated = [
-    cleanBooking,
-    ...existing.filter((b) => b.id !== cleanBooking.id),
-  ];
-  writeLocal(BOOKINGS_KEY, updated);
-
-  await fetchJsonWithTimeout(
-    '/api/bookings',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cleanBooking),
-    },
-    4500
+export function subscribeCafeSeatLocks(
+  cafeId: string,
+  onData: (locks: SeatLock[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = `cafes/${cafeId}/seatLocks`;
+  const q = query(
+    collection(db, 'cafes', cafeId, 'seatLocks'),
+    where('cafeId', '==', cafeId),
+    limit(200)
   );
 
-  void setDoc(doc(db, 'bookings', cleanBooking.id), cleanBooking).catch(() => {});
-  return cleanBooking;
+  return onSnapshot(
+    q,
+    (snap) => {
+      const locks: SeatLock[] = snap.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          bookingId: typeof raw.bookingId === 'string' ? raw.bookingId : d.id,
+          cafeId: typeof raw.cafeId === 'string' ? raw.cafeId : cafeId,
+          cafeOwnerId: typeof raw.cafeOwnerId === 'string' ? raw.cafeOwnerId : '',
+          gamerId: typeof raw.gamerId === 'string' ? raw.gamerId : '',
+          date: typeof raw.date === 'string' ? raw.date : '',
+          timeSlot: typeof raw.timeSlot === 'string' ? raw.timeSlot : '',
+          durationHours: Number(raw.durationHours) || 1,
+          selectedSeats: Array.isArray(raw.selectedSeats)
+            ? (raw.selectedSeats as string[])
+            : [],
+          bookingStatus:
+            raw.bookingStatus === 'checked-in' ||
+            raw.bookingStatus === 'completed' ||
+            raw.bookingStatus === 'cancelled'
+              ? raw.bookingStatus
+              : 'confirmed',
+          createdAt: timestampToIso(raw.createdAt),
+        };
+      });
+      onData(locks);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped as Error);
+      }
+    }
+  );
+}
+
+export async function createBooking(
+  booking: Booking,
+  cafeOwnerId: string
+): Promise<Booking> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to confirm your booking.');
+  }
+
+  const safeId =
+    clampString(booking.id, 128).replace(/[^a-zA-Z0-9_-]/g, '') ||
+    `bkg-${Date.now()}`;
+  const seats =
+    booking.selectedSeats && booking.selectedSeats.length > 0
+      ? booking.selectedSeats.slice(0, 20).map((s) => clampString(s, 40))
+      : [clampString(booking.seatAssigned || 'PC-01', 40)];
+
+  const snacks = (booking.snacks || []).slice(0, 30).map((s) => ({
+    snackId: clampString(s.snackId, 80),
+    name: clampString(s.name, 80),
+    price: Math.max(0, Math.round(Number(s.price) || 0)),
+    quantity: Math.max(1, Math.round(Number(s.quantity) || 1)),
+  }));
+
+  const bookingPayload = stripUndefinedFields({
+    id: safeId,
+    passCode: clampString(booking.passCode, 32) || 'WSD-1000',
+    cafeId: clampString(booking.cafeId, 128),
+    cafeOwnerId: clampString(cafeOwnerId, 128),
+    cafeName: clampString(booking.cafeName, 120),
+    cafeLocation: clampString(booking.cafeLocation, 180),
+    gamerId: uid,
+    gamerName: clampString(booking.gamerName, 120) || 'Gamer',
+    gamerPhone: clampString(booking.gamerPhone, 24) || '0000000000',
+    stationType: booking.stationType,
+    stationLabel: clampString(booking.stationLabel, 120),
+    seatAssigned: clampString(seats.join(', '), 240),
+    selectedSeats: seats,
+    quantity: Math.max(1, Math.min(20, Math.round(booking.quantity || seats.length))),
+    hourlyRate: Math.max(1, Math.min(50000, Math.round(booking.hourlyRate || 100))),
+    date: clampString(booking.date, 10),
+    timeSlot: clampString(booking.timeSlot, 32),
+    durationHours: Math.max(1, Math.min(24, Math.round(booking.durationHours || 1))),
+    stationSubtotal: Math.max(0, Math.round(booking.stationSubtotal || 0)),
+    snacks,
+    snacksSubtotal: Math.max(0, Math.round(booking.snacksSubtotal || 0)),
+    loyaltyRewardSnackId: booking.loyaltyRewardSnackId
+      ? clampString(booking.loyaltyRewardSnackId, 128)
+      : undefined,
+    loyaltyRewardSnackName: booking.loyaltyRewardSnackName
+      ? clampString(booking.loyaltyRewardSnackName, 120)
+      : undefined,
+    loyaltyDiscountAmount:
+      typeof booking.loyaltyDiscountAmount === 'number'
+        ? Math.max(0, Math.round(booking.loyaltyDiscountAmount))
+        : undefined,
+    platformFee: 5,
+    cafePayoutAmount: Math.max(0, Math.round(booking.cafePayoutAmount || 0)),
+    totalAmount: Math.max(5, Math.round(booking.totalAmount || 5)),
+    amountPaidNow: Math.max(5, Math.round(booking.amountPaidNow || 5)),
+    balanceDueAtCafe: Math.max(0, Math.round(booking.balanceDueAtCafe || 0)),
+    cafeBalanceSettled: Boolean(booking.cafeBalanceSettled),
+    paymentId: clampString(booking.paymentId, 120) || `pay_${Date.now()}`,
+    platformFeeUtr: booking.platformFeeUtr
+      ? clampString(booking.platformFeeUtr, 64)
+      : undefined,
+    cafePaymentUtr: booking.cafePaymentUtr
+      ? clampString(booking.cafePaymentUtr, 64)
+      : undefined,
+    paymentMode: booking.paymentMode,
+    paymentMethod: booking.paymentMethod,
+    paymentDetail: clampString(booking.paymentDetail, 200) || 'UPI Payment',
+    bookingStatus: 'confirmed',
+    snackStatus: booking.snackStatus,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const seatLockPayload = {
+    bookingId: safeId,
+    cafeId: clampString(booking.cafeId, 128),
+    cafeOwnerId: clampString(cafeOwnerId, 128),
+    gamerId: uid,
+    date: clampString(booking.date, 10),
+    timeSlot: clampString(booking.timeSlot, 32),
+    durationHours: Math.max(1, Math.min(24, Math.round(booking.durationHours || 1))),
+    selectedSeats: seats,
+    bookingStatus: 'confirmed',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  // Atomic batch write ensures Booking and Zero-PII SeatLock stay in sync (Pillar 7)
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'bookings', safeId), bookingPayload);
+  batch.set(
+    doc(db, 'cafes', booking.cafeId, 'seatLocks', safeId),
+    seatLockPayload
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `bookings/${safeId}`);
+  }
+
+  return {
+    ...booking,
+    id: safeId,
+    gamerId: uid,
+    cafeOwnerId,
+    createdAt: new Date().toISOString(),
+  };
 }
 
 export async function updateBookingStatus(
   bookingId: string,
+  cafeId: string,
   bookingStatus: BookingStatus
 ): Promise<void> {
-  const existing = readLocal<Booking[]>(BOOKINGS_KEY, []);
-  const updated = existing.map((b) =>
-    b.id === bookingId ? { ...b, bookingStatus } : b
-  );
-  writeLocal(BOOKINGS_KEY, updated);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'bookings', bookingId), {
+    bookingStatus,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'cafes', cafeId, 'seatLocks', bookingId), {
+    bookingStatus,
+    updatedAt: serverTimestamp(),
+  });
 
-  await fetchJsonWithTimeout(
-    `/api/bookings/${encodeURIComponent(bookingId)}`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bookingStatus }),
-    },
-    3500
-  );
-
-  void updateDoc(doc(db, 'bookings', bookingId), { bookingStatus }).catch(() => {});
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `bookings/${bookingId}`);
+  }
 }
 
 export async function updateSnackStatus(
   bookingId: string,
   snackStatus: SnackOrderStatus
 ): Promise<void> {
-  const existing = readLocal<Booking[]>(BOOKINGS_KEY, []);
-  const updated = existing.map((b) =>
-    b.id === bookingId ? { ...b, snackStatus } : b
-  );
-  writeLocal(BOOKINGS_KEY, updated);
-
-  await fetchJsonWithTimeout(
-    `/api/bookings/${encodeURIComponent(bookingId)}`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ snackStatus }),
-    },
-    3500
-  );
-
-  void updateDoc(doc(db, 'bookings', bookingId), { snackStatus }).catch(() => {});
+  try {
+    await updateDoc(doc(db, 'bookings', bookingId), {
+      snackStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `bookings/${bookingId}`);
+  }
 }
 
 export async function updateCafeBalanceSettled(
   bookingId: string,
   cafeBalanceSettled: boolean
 ): Promise<void> {
-  const existing = readLocal<Booking[]>(BOOKINGS_KEY, []);
-  const updated = existing.map((b) =>
-    b.id === bookingId ? { ...b, cafeBalanceSettled } : b
-  );
-  writeLocal(BOOKINGS_KEY, updated);
-
-  await fetchJsonWithTimeout(
-    `/api/bookings/${encodeURIComponent(bookingId)}`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cafeBalanceSettled }),
-    },
-    3500
-  );
-
-  void updateDoc(doc(db, 'bookings', bookingId), { cafeBalanceSettled }).catch(
-    () => {}
-  );
-}
-
-export function getSavedUserSession(): UserSession | null {
-  return readLocal<UserSession | null>(USER_SESSION_KEY, null);
-}
-
-export function saveUserSession(session: UserSession | null): void {
-  if (!session) {
-    try {
-      localStorage.removeItem(USER_SESSION_KEY);
-    } catch {
-      // Ignore storage restrictions
-    }
-  } else {
-    writeLocal(USER_SESSION_KEY, session);
-  }
-}
-
-export async function updateUserProfile(
-  session: UserSession,
-  updates: Partial<Pick<UserSession, 'name' | 'phone' | 'bio' | 'avatarUrl'>>
-): Promise<UserSession> {
-  const updated: UserSession = {
-    ...session,
-    ...updates,
-  };
-
-  saveProfileOverride(updated.email, {
-    name: updated.name,
-    phone: updated.phone,
-    bio: updated.bio,
-    avatarUrl: updated.avatarUrl,
-    role: updated.role,
-  });
-
-  const localUsers = readLocal<LocalUserRecord[]>(LOCAL_USERS_KEY, []);
-  const nextLocalUsers = localUsers.map((u) =>
-    u.email === updated.email
-      ? {
-          ...u,
-          name: updated.name,
-          phone: updated.phone,
-          bio: updated.bio,
-          avatarUrl: updated.avatarUrl,
-        }
-      : u
-  );
-  writeLocal(LOCAL_USERS_KEY, nextLocalUsers);
-  saveUserSession(updated);
-
-  if (auth.currentUser && updates.name) {
-    void updateProfile(auth.currentUser, { displayName: updates.name }).catch(() => {});
-  }
-  void setDoc(
-    doc(db, 'users', updated.uid),
-    stripUndefined({
-      uid: updated.uid,
-      email: updated.email,
-      name: updated.name,
-      role: updated.role,
-      phone: updated.phone || '',
-      bio: updated.bio || '',
-      avatarUrl: updated.avatarUrl || '',
-      updatedAt: new Date().toISOString(),
-    }),
-    { merge: true }
-  ).catch(() => {});
-
-  return updated;
-}
-
-export async function registerUserAccount(
-  details: RegisterDetails
-): Promise<UserSession> {
-  const cleanEmail = details.email.trim().toLowerCase();
-  const cleanName = details.name.trim();
-  const cleanPhone = details.phone?.trim() || '';
-  const cleanBio = details.bio?.trim() || '';
-  const cleanAvatar = details.avatarUrl || '';
-
   try {
-    const credential = await withTimeout(
-      createUserWithEmailAndPassword(auth, cleanEmail, details.password),
-      3500
-    );
-    if (cleanName) {
-      void updateProfile(credential.user, { displayName: cleanName }).catch(() => {});
-    }
-    const session: UserSession = {
-      uid: credential.user.uid,
-      email: credential.user.email || cleanEmail,
-      name: cleanName || cleanEmail.split('@')[0],
-      role: details.role,
-      phone: cleanPhone,
-      bio: cleanBio,
-      avatarUrl: cleanAvatar,
-      isFirebaseAuth: true,
-    };
-    saveProfileOverride(cleanEmail, {
-      name: session.name,
-      role: session.role,
-      phone: cleanPhone,
-      bio: cleanBio,
-      avatarUrl: cleanAvatar,
+    await updateDoc(doc(db, 'bookings', bookingId), {
+      cafeBalanceSettled,
+      updatedAt: serverTimestamp(),
     });
-    saveUserSession(session);
-
-    void setDoc(
-      doc(db, 'users', session.uid),
-      stripUndefined({
-        ...session,
-        createdAt: new Date().toISOString(),
-      }),
-      { merge: true }
-    ).catch(() => {});
-
-    return session;
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/email-already-in-use') {
-      throw new Error('An account with this email already exists. Please sign in instead.');
-    }
-    if (code === 'auth/weak-password') {
-      throw new Error('Password must be at least 6 characters.');
-    }
-
-    const accounts = readLocal<LocalUserRecord[]>(LOCAL_USERS_KEY, []);
-    if (accounts.some((a) => a.email === cleanEmail)) {
-      throw new Error('An account with this email already exists. Please sign in instead.');
-    }
-
-    const uid = `${details.role}-${Date.now()}`;
-    accounts.push({
-      uid,
-      email: cleanEmail,
-      name: cleanName || cleanEmail.split('@')[0],
-      role: details.role,
-      phone: cleanPhone,
-      bio: cleanBio,
-      avatarUrl: cleanAvatar,
-      passwordHash: btoa(details.password),
-    });
-    writeLocal(LOCAL_USERS_KEY, accounts);
-
-    const session: UserSession = {
-      uid,
-      email: cleanEmail,
-      name: cleanName || cleanEmail.split('@')[0],
-      role: details.role,
-      phone: cleanPhone,
-      bio: cleanBio,
-      avatarUrl: cleanAvatar,
-      isFirebaseAuth: false,
-    };
-    saveProfileOverride(cleanEmail, {
-      name: session.name,
-      role: session.role,
-      phone: cleanPhone,
-      bio: cleanBio,
-      avatarUrl: cleanAvatar,
-    });
-    saveUserSession(session);
-    return session;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `bookings/${bookingId}`);
   }
-}
-
-export async function signInUserAccount(
-  email: string,
-  password: string,
-  role: UserRole
-): Promise<UserSession> {
-  const cleanEmail = email.trim().toLowerCase();
-  const savedProfile = getProfileOverride(cleanEmail);
-
-  try {
-    const credential = await withTimeout(
-      signInWithEmailAndPassword(auth, cleanEmail, password),
-      3500
-    );
-    const session: UserSession = {
-      uid: credential.user.uid,
-      email: credential.user.email || cleanEmail,
-      name: savedProfile.name || credential.user.displayName || cleanEmail.split('@')[0],
-      role,
-      phone: savedProfile.phone,
-      bio: savedProfile.bio,
-      avatarUrl: savedProfile.avatarUrl,
-      isFirebaseAuth: true,
-    };
-    saveUserSession(session);
-    return session;
-  } catch (err: unknown) {
-    const accounts = readLocal<LocalUserRecord[]>(LOCAL_USERS_KEY, []);
-    const matched = accounts.find(
-      (a) => a.email === cleanEmail && a.passwordHash === btoa(password)
-    );
-    if (matched) {
-      const session: UserSession = {
-        uid: matched.uid,
-        email: matched.email,
-        name: savedProfile.name || matched.name,
-        role,
-        phone: savedProfile.phone ?? matched.phone,
-        bio: savedProfile.bio ?? matched.bio,
-        avatarUrl: savedProfile.avatarUrl ?? matched.avatarUrl,
-        isFirebaseAuth: false,
-      };
-      saveUserSession(session);
-      return session;
-    }
-
-    const code = (err as { code?: string })?.code || '';
-    if (
-      code === 'auth/invalid-credential' ||
-      code === 'auth/wrong-password' ||
-      code === 'auth/user-not-found'
-    ) {
-      throw new Error('Invalid email or password. Please check your credentials or Sign Up.');
-    }
-    throw new Error('Account not found or invalid password. Please Sign Up to create an account.');
-  }
-}
-
-export async function signOutUserAccount(): Promise<void> {
-  saveUserSession(null);
-  void signOut(auth).catch(() => {});
 }

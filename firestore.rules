@@ -1,0 +1,400 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'aarav.kudva67@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'accountRole', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'accountRole', 'phone', 'bio', 'avatarUrl', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.accountRole in ['gamer', 'owner'] &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 240)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 200000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPcSpecs(specs) {
+      return specs is map &&
+        specs.keys().hasAll(['gpu', 'cpu', 'ram', 'monitorHz', 'pcCount']) &&
+        specs.keys().hasOnly(['gpu', 'cpu', 'ram', 'monitorHz', 'monitorDetails', 'pcCount']) &&
+        specs.gpu is string && specs.gpu.size() >= 1 && specs.gpu.size() <= 120 &&
+        specs.cpu is string && specs.cpu.size() >= 1 && specs.cpu.size() <= 120 &&
+        specs.ram is string && specs.ram.size() >= 1 && specs.ram.size() <= 60 &&
+        specs.monitorHz is number && specs.monitorHz >= 60 && specs.monitorHz <= 1000 &&
+        specs.pcCount is number && specs.pcCount >= 1 && specs.pcCount <= 500 &&
+        (!('monitorDetails' in specs) || (specs.monitorDetails is string && specs.monitorDetails.size() <= 120));
+    }
+
+    function isValidPayoutDetails(payout) {
+      return payout is map &&
+        payout.keys().hasAll(['payoutMethod', 'accountHolderName']) &&
+        payout.keys().hasOnly(['payoutMethod', 'accountHolderName', 'upiId', 'bankAccountNumber', 'ifscCode', 'bankName', 'razorpayAccountId']) &&
+        payout.payoutMethod in ['upi', 'bank'] &&
+        payout.accountHolderName is string && payout.accountHolderName.size() >= 1 && payout.accountHolderName.size() <= 120 &&
+        (!('upiId' in payout) || (payout.upiId is string && payout.upiId.size() <= 100)) &&
+        (!('bankAccountNumber' in payout) || (payout.bankAccountNumber is string && payout.bankAccountNumber.size() <= 32)) &&
+        (!('ifscCode' in payout) || (payout.ifscCode is string && payout.ifscCode.size() <= 20)) &&
+        (!('bankName' in payout) || (payout.bankName is string && payout.bankName.size() <= 100)) &&
+        (!('razorpayAccountId' in payout) || (payout.razorpayAccountId is string && payout.razorpayAccountId.size() <= 40));
+    }
+
+    function isValidCafe(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'city', 'area', 'address', 'openHours', 'hourlyPcPrice',
+          'pcSpecs', 'hasConsoles', 'consoles', 'snacks', 'payoutDetails',
+          'ownerId', 'isListed', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'city', 'area', 'address', 'openHours', 'description',
+          'hourlyPcPrice', 'pcSpecs', 'hasConsoles', 'consoles', 'snacks',
+          'payoutDetails', 'imageUrl', 'ownerId', 'isListed', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+        data.area is string && data.area.size() >= 1 && data.area.size() <= 80 &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 240 &&
+        data.openHours is string && data.openHours.size() >= 1 && data.openHours.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        data.hourlyPcPrice is number && data.hourlyPcPrice >= 1 && data.hourlyPcPrice <= 50000 &&
+        isValidPcSpecs(data.pcSpecs) &&
+        data.hasConsoles is bool &&
+        data.consoles is list && data.consoles.size() <= 20 &&
+        (data.consoles.size() == 0 || data.consoles[0] is map) &&
+        data.snacks is list && data.snacks.size() <= 60 &&
+        (data.snacks.size() == 0 || data.snacks[0] is map) &&
+        isValidPayoutDetails(data.payoutDetails) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 250000)) &&
+        isValidId(data.ownerId) &&
+        data.isListed is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'id', 'passCode', 'cafeId', 'cafeOwnerId', 'cafeName', 'cafeLocation',
+          'gamerId', 'gamerName', 'gamerPhone', 'stationType', 'stationLabel',
+          'seatAssigned', 'selectedSeats', 'quantity', 'hourlyRate', 'date',
+          'timeSlot', 'durationHours', 'stationSubtotal', 'snacks', 'snacksSubtotal',
+          'platformFee', 'cafePayoutAmount', 'totalAmount', 'amountPaidNow',
+          'balanceDueAtCafe', 'cafeBalanceSettled', 'paymentId', 'paymentMode',
+          'paymentMethod', 'paymentDetail', 'bookingStatus', 'snackStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'passCode', 'cafeId', 'cafeOwnerId', 'cafeName', 'cafeLocation',
+          'gamerId', 'gamerName', 'gamerPhone', 'stationType', 'stationLabel',
+          'seatAssigned', 'selectedSeats', 'quantity', 'hourlyRate', 'date',
+          'timeSlot', 'durationHours', 'stationSubtotal', 'snacks', 'snacksSubtotal',
+          'loyaltyRewardSnackId', 'loyaltyRewardSnackName', 'loyaltyDiscountAmount',
+          'platformFee', 'cafePayoutAmount', 'totalAmount', 'amountPaidNow',
+          'balanceDueAtCafe', 'cafeBalanceSettled', 'paymentId', 'platformFeeUtr',
+          'cafePaymentUtr', 'paymentMode', 'paymentMethod', 'paymentDetail',
+          'bookingStatus', 'snackStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.passCode is string && data.passCode.size() >= 4 && data.passCode.size() <= 32 &&
+        isValidId(data.cafeId) &&
+        isValidId(data.cafeOwnerId) &&
+        data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 120 &&
+        data.cafeLocation is string && data.cafeLocation.size() >= 1 && data.cafeLocation.size() <= 180 &&
+        isValidId(data.gamerId) &&
+        data.gamerName is string && data.gamerName.size() >= 1 && data.gamerName.size() <= 120 &&
+        data.gamerPhone is string && data.gamerPhone.size() >= 1 && data.gamerPhone.size() <= 24 &&
+        data.stationType in ['pc', 'console', 'mixed'] &&
+        data.stationLabel is string && data.stationLabel.size() >= 1 && data.stationLabel.size() <= 120 &&
+        data.seatAssigned is string && data.seatAssigned.size() >= 1 && data.seatAssigned.size() <= 240 &&
+        data.selectedSeats is list && data.selectedSeats.size() >= 1 && data.selectedSeats.size() <= 20 &&
+        data.selectedSeats[0] is string &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 20 &&
+        data.hourlyRate is number && data.hourlyRate >= 1 && data.hourlyRate <= 50000 &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.timeSlot is string && data.timeSlot.size() >= 3 && data.timeSlot.size() <= 32 &&
+        data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 24 &&
+        data.stationSubtotal is number && data.stationSubtotal >= 0 && data.stationSubtotal <= 500000 &&
+        data.snacks is list && data.snacks.size() <= 30 &&
+        (data.snacks.size() == 0 || data.snacks[0] is map) &&
+        data.snacksSubtotal is number && data.snacksSubtotal >= 0 && data.snacksSubtotal <= 500000 &&
+        (!('loyaltyRewardSnackId' in data) || (data.loyaltyRewardSnackId is string && data.loyaltyRewardSnackId.size() <= 128)) &&
+        (!('loyaltyRewardSnackName' in data) || (data.loyaltyRewardSnackName is string && data.loyaltyRewardSnackName.size() <= 120)) &&
+        (!('loyaltyDiscountAmount' in data) || (data.loyaltyDiscountAmount is number && data.loyaltyDiscountAmount >= 0 && data.loyaltyDiscountAmount <= 50000)) &&
+        data.platformFee is number && data.platformFee == 5 &&
+        data.cafePayoutAmount is number && data.cafePayoutAmount >= 0 && data.cafePayoutAmount <= 1000000 &&
+        data.totalAmount is number && data.totalAmount >= 5 && data.totalAmount <= 1000005 &&
+        data.amountPaidNow is number && data.amountPaidNow >= 5 && data.amountPaidNow <= 1000005 &&
+        data.balanceDueAtCafe is number && data.balanceDueAtCafe >= 0 && data.balanceDueAtCafe <= 1000000 &&
+        data.cafeBalanceSettled is bool &&
+        data.paymentId is string && data.paymentId.size() >= 1 && data.paymentId.size() <= 120 &&
+        (!('platformFeeUtr' in data) || (data.platformFeeUtr is string && data.platformFeeUtr.size() <= 64)) &&
+        (!('cafePaymentUtr' in data) || (data.cafePaymentUtr is string && data.cafePaymentUtr.size() <= 64)) &&
+        data.paymentMode in ['razorpay_split', 'direct_upi', 'pay_at_cafe'] &&
+        data.paymentMethod in ['upi', 'card', 'wallet', 'razorpay'] &&
+        data.paymentDetail is string && data.paymentDetail.size() >= 1 && data.paymentDetail.size() <= 200 &&
+        data.bookingStatus in ['confirmed', 'checked-in', 'completed', 'cancelled'] &&
+        data.snackStatus in ['none', 'pending', 'preparing', 'delivered'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSeatLock(data) {
+      return data.keys().hasAll([
+          'bookingId', 'cafeId', 'cafeOwnerId', 'gamerId',
+          'date', 'timeSlot', 'durationHours', 'selectedSeats',
+          'bookingStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'bookingId', 'cafeId', 'cafeOwnerId', 'gamerId',
+          'date', 'timeSlot', 'durationHours', 'selectedSeats',
+          'bookingStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.bookingId) &&
+        isValidId(data.cafeId) &&
+        isValidId(data.cafeOwnerId) &&
+        isValidId(data.gamerId) &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.timeSlot is string && data.timeSlot.size() >= 3 && data.timeSlot.size() <= 32 &&
+        data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 24 &&
+        data.selectedSeats is list && data.selectedSeats.size() >= 1 && data.selectedSeats.size() <= 20 &&
+        data.selectedSeats[0] is string &&
+        data.bookingStatus in ['confirmed', 'checked-in', 'completed', 'cancelled'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: /admins/{adminId}
+    // =========================================================================
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // Collection: /users/{userId} (Strictly Isolated PII)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'phone', 'bio', 'avatarUrl', 'accountRole', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // =========================================================================
+    // Collection: /cafes/{cafeId} (Publicly Listed Gaming Cafes)
+    // =========================================================================
+    match /cafes/{cafeId} {
+      allow get: if isSignedIn() && isValidId(cafeId);
+      allow list: if isSignedIn() && resource.data.isListed == true;
+
+      allow create: if isVerified() &&
+        isValidId(cafeId) &&
+        isValidCafe(incoming()) &&
+        incoming().id == cafeId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().isListed == true &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(cafeId) &&
+        isValidCafe(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'city', 'area', 'address', 'openHours', 'description',
+          'hourlyPcPrice', 'pcSpecs', 'hasConsoles', 'consoles', 'snacks',
+          'payoutDetails', 'imageUrl', 'isListed', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() &&
+        isValidId(cafeId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      // =======================================================================
+      // Subcollection: /cafes/{cafeId}/seatLocks/{bookingId} (Zero-PII Occupancy)
+      // =======================================================================
+      match /seatLocks/{bookingId} {
+        allow get: if isSignedIn() && isValidId(cafeId) && isValidId(bookingId);
+        allow list: if isSignedIn() && resource.data.cafeId == cafeId;
+
+        allow create: if isVerified() &&
+          isValidId(cafeId) &&
+          isValidId(bookingId) &&
+          isValidSeatLock(incoming()) &&
+          incoming().bookingId == bookingId &&
+          incoming().cafeId == cafeId &&
+          incoming().gamerId == request.auth.uid &&
+          incoming().bookingStatus == 'confirmed' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/cafes/$(cafeId)).data.ownerId == incoming().cafeOwnerId &&
+          existsAfter(/databases/$(database)/documents/bookings/$(bookingId));
+
+        allow update: if isVerified() &&
+          isValidId(cafeId) &&
+          isValidId(bookingId) &&
+          isValidSeatLock(incoming()) &&
+          incoming().bookingId == existing().bookingId &&
+          incoming().cafeId == existing().cafeId &&
+          incoming().cafeOwnerId == existing().cafeOwnerId &&
+          incoming().gamerId == existing().gamerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (
+              existing().bookingStatus != 'cancelled' &&
+              existing().bookingStatus != 'completed' &&
+              (
+                existing().cafeOwnerId == request.auth.uid ||
+                (existing().gamerId == request.auth.uid && existing().bookingStatus == 'confirmed' && incoming().bookingStatus == 'cancelled')
+              )
+            )
+          ) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['bookingStatus', 'updatedAt']);
+
+        allow delete: if isAdmin() && isValidId(cafeId) && isValidId(bookingId);
+      }
+    }
+
+    // =========================================================================
+    // Collection: /bookings/{bookingId} (Private Booking & Payment Records)
+    // =========================================================================
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn() &&
+        isValidId(bookingId) &&
+        (
+          existing().gamerId == request.auth.uid ||
+          existing().cafeOwnerId == request.auth.uid ||
+          isAdmin()
+        );
+
+      allow list: if isSignedIn() && (
+        resource.data.gamerId == request.auth.uid ||
+        resource.data.cafeOwnerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isVerified() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming()) &&
+        incoming().id == bookingId &&
+        incoming().gamerId == request.auth.uid &&
+        incoming().bookingStatus == 'confirmed' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        get(/databases/$(database)/documents/cafes/$(incoming().cafeId)).data.ownerId == incoming().cafeOwnerId &&
+        existsAfter(/databases/$(database)/documents/cafes/$(incoming().cafeId)/seatLocks/$(bookingId));
+
+      allow update: if isVerified() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().cafeId == existing().cafeId &&
+        incoming().cafeOwnerId == existing().cafeOwnerId &&
+        incoming().gamerId == existing().gamerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Admin override
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['bookingStatus', 'snackStatus', 'cafeBalanceSettled', 'updatedAt'])) ||
+          // Cafe owner updates booking status (locked once terminal)
+          (
+            existing().cafeOwnerId == request.auth.uid &&
+            existing().bookingStatus != 'cancelled' &&
+            existing().bookingStatus != 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['bookingStatus', 'updatedAt'])
+          ) ||
+          // Cafe owner updates snack delivery status (locked once terminal)
+          (
+            existing().cafeOwnerId == request.auth.uid &&
+            existing().bookingStatus != 'cancelled' &&
+            existing().bookingStatus != 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['snackStatus', 'updatedAt'])
+          ) ||
+          // Cafe owner updates counter balance settlement (locked once terminal)
+          (
+            existing().cafeOwnerId == request.auth.uid &&
+            existing().bookingStatus != 'cancelled' &&
+            existing().bookingStatus != 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['cafeBalanceSettled', 'updatedAt'])
+          ) ||
+          // Gamer cancels their own confirmed booking
+          (
+            existing().gamerId == request.auth.uid &&
+            existing().bookingStatus == 'confirmed' &&
+            incoming().bookingStatus == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['bookingStatus', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+  }
+}

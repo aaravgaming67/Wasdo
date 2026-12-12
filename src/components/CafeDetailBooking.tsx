@@ -13,6 +13,7 @@ import type {
   Booking,
   Cafe,
   CartSnackItem,
+  SeatLock,
   UserSession,
 } from '../types/wasdo';
 import { CafeImage } from './CafeImage';
@@ -55,6 +56,7 @@ interface FloorStation {
 interface CafeDetailBookingProps {
   cafe: Cafe;
   bookings: Booking[];
+  seatLocks?: SeatLock[];
   currentUser: UserSession;
   onBack: () => void;
   onProceedToCheckout: (draft: PendingBookingDraft) => void;
@@ -108,6 +110,7 @@ function getConsolePrefix(name: string): string {
 export function CafeDetailBooking({
   cafe,
   bookings,
+  seatLocks = [],
   currentUser,
   onBack,
   onProceedToCheckout,
@@ -190,9 +193,22 @@ export function CafeDetailBooking({
     return map;
   }, [pcStations, consoleGroups]);
 
-  // Only seats with real active bookings for this cafe, date, and slot are marked occupied
+  // Only seats with real active bookings or cloud seatLocks for this cafe, date, and slot are marked occupied
   const occupiedSeats = useMemo(() => {
     const set = new Set<string>();
+
+    for (const lock of seatLocks) {
+      if (
+        lock.cafeId === cafe.id &&
+        lock.date === selectedDate &&
+        lock.timeSlot === selectedTimeSlot &&
+        lock.bookingStatus !== 'cancelled'
+      ) {
+        for (const seat of lock.selectedSeats) {
+          set.add(seat);
+        }
+      }
+    }
 
     for (const b of bookings) {
       if (
@@ -212,7 +228,7 @@ export function CafeDetailBooking({
     }
 
     return set;
-  }, [bookings, cafe.id, selectedDate, selectedTimeSlot]);
+  }, [bookings, seatLocks, cafe.id, selectedDate, selectedTimeSlot]);
 
   const handleDateChange = (iso: string) => {
     setSelectedDate(iso);

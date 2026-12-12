@@ -4,18 +4,22 @@ import type {
   Booking,
   BookingStatus,
   Cafe,
+  SeatLock,
   SnackOrderStatus,
+  UserRole,
   UserSession,
 } from './types/wasdo';
 import {
   createBooking,
-  getSavedUserSession,
-  loadBookings,
-  loadCafes,
-  saveCafe,
+  createCafeInCloud,
   signOutUserAccount,
+  subscribeAuthState,
+  subscribeCafeSeatLocks,
+  subscribeListedCafes,
+  subscribeUserBookings,
   updateBookingStatus,
   updateCafeBalanceSettled,
+  updateCafeInCloud,
   updateSnackStatus,
   updateUserProfile,
 } from './services/wasdoStore';
@@ -44,18 +48,14 @@ function generatePassCode(): string {
 }
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<UserSession | null>(() =>
-    getSavedUserSession()
-  );
-
-  const [activeTab, setActiveTab] = useState<AppTab>(() => {
-    const saved = getSavedUserSession();
-    return saved?.role === 'owner' ? 'partner' : 'explore';
-  });
+  const [authReady, setAuthReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
+  const [activeTab, setActiveTab] = useState<AppTab>('explore');
 
   const [cafes, setCafes] = useState<Cafe[]>([]);
+  const [cafesLoaded, setCafesLoaded] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [seatLocks, setSeatLocks] = useState<SeatLock[]>([]);
 
   const [selectedCafeId, setSelectedCafeId] = useState<string | null>(null);
   const [pendingDraft, setPendingDraft] = useState<PendingBookingDraft | null>(
@@ -75,56 +75,85 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
       toastTimerRef.current = null;
-    }, 3000);
+    }, 3400);
   }, []);
 
-  const refreshSharedData = useCallback(async () => {
-    const [loadedCafes, loadedBookings] = await Promise.all([
-      loadCafes(),
-      loadBookings(),
-    ]);
-    setCafes(loadedCafes);
-    setBookings(loadedBookings);
-  }, []);
-
+  // 1. Auth Readiness Gate (Firebase onAuthStateChanged)
   useEffect(() => {
-    let active = true;
-    Promise.all([loadCafes(), loadBookings()])
-      .then(([loadedCafes, loadedBookings]) => {
-        if (!active) return;
-        setCafes(loadedCafes);
-        setBookings(loadedBookings);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshSharedData();
+    const unsubscribe = subscribeAuthState(({ authReady: ready, session }) => {
+      setAuthReady(ready);
+      setCurrentUser(session);
+      if (session) {
+        setActiveTab((prev) =>
+          session.role === 'owner' && prev === 'explore' ? 'partner' : prev
+        );
       }
-    };
-    window.addEventListener('focus', handleVisibilityOrFocus);
-    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    });
 
     return () => {
-      active = false;
-      window.removeEventListener('focus', handleVisibilityOrFocus);
-      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      unsubscribe();
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
       }
     };
-  }, [refreshSharedData]);
+  }, []);
+
+  const currentUid = currentUser?.uid || null;
+
+  // 2. Live Cloud Firestore listeners (gated strictly on authReady && currentUid)
+  useEffect(() => {
+    if (!authReady || !currentUid) {
+      setCafes([]);
+      setBookings([]);
+      setCafesLoaded(false);
+      return;
+    }
+
+    setCafesLoaded(false);
+    const unsubCafes = subscribeListedCafes(
+      (liveCafes) => {
+        setCafes(liveCafes);
+        setCafesLoaded(true);
+      },
+      () => {
+        setCafesLoaded(true);
+        showToast('Unable to sync cafes right now. Please refresh.');
+      }
+    );
+
+    const unsubBookings = subscribeUserBookings(
+      currentUid,
+      (liveBookings) => {
+        setBookings(liveBookings);
+      },
+      () => {
+        showToast('Unable to sync bookings right now.');
+      }
+    );
+
+    return () => {
+      unsubCafes();
+      unsubBookings();
+    };
+  }, [authReady, currentUid, showToast]);
+
+  // 3. Real-time zero-PII SeatLocks listener for the currently viewed cafe
+  useEffect(() => {
+    if (!authReady || !currentUid || !selectedCafeId) {
+      setSeatLocks([]);
+      return;
+    }
+
+    const unsubLocks = subscribeCafeSeatLocks(selectedCafeId, (locks) => {
+      setSeatLocks(locks);
+    });
+
+    return () => unsubLocks();
+  }, [authReady, currentUid, selectedCafeId]);
 
   const ownerCafes = useMemo(() => {
     if (!currentUser || currentUser.role !== 'owner') return [];
-    const userEmail = currentUser.email.toLowerCase();
-    return cafes.filter(
-      (c) =>
-        c.ownerId === currentUser.uid ||
-        (c.ownerEmail || '').toLowerCase() === userEmail
-    );
+    return cafes.filter((c) => c.ownerId === currentUser.uid);
   }, [cafes, currentUser]);
 
   const gamerBookings = useMemo(() => {
@@ -141,7 +170,9 @@ export default function App() {
     ? cafes.find((c) => c.id === selectedCafeId) || null
     : null;
 
-  // Mandatory onboarding if signed in as Cafe Owner and either freshly signed up or has 0 cafes
+  const loading = !authReady || (Boolean(currentUser) && !cafesLoaded);
+
+  // Mandatory onboarding if signed in as Cafe Owner and has 0 cafes
   const mustCompleteOnboarding =
     !loading &&
     currentUser?.role === 'owner' &&
@@ -150,16 +181,14 @@ export default function App() {
   const handleAuthenticated = (session: UserSession, isNewSignUp: boolean) => {
     setCurrentUser(session);
     setSelectedCafeId(null);
-    void refreshSharedData();
     if (session.role === 'owner') {
       setActiveTab('partner');
-      if (isNewSignUp) {
-        setShowOnboardingWizard(true);
-        showToast('Account created! Complete your cafe setup.');
-      } else {
-        setShowOnboardingWizard(false);
-        showToast(`Signed in as ${session.name}`);
-      }
+      setShowOnboardingWizard(false);
+      showToast(
+        isNewSignUp
+          ? 'Welcome! Complete your gaming cafe setup.'
+          : `Signed in as ${session.name}`
+      );
     } else {
       setActiveTab('explore');
       setShowOnboardingWizard(false);
@@ -188,7 +217,6 @@ export default function App() {
     if (tab !== 'explore') {
       setSelectedCafeId(null);
     }
-    void refreshSharedData();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -196,12 +224,28 @@ export default function App() {
     updates: Partial<Pick<UserSession, 'name' | 'phone' | 'bio' | 'avatarUrl'>>
   ) => {
     if (!currentUser) return;
-    // Update React state immediately so new avatar & details appear live right away
-    const optimistic: UserSession = { ...currentUser, ...updates };
-    setCurrentUser(optimistic);
     const saved = await updateUserProfile(currentUser, updates);
     setCurrentUser(saved);
-    showToast('Published! Profile updated.');
+    showToast('Saved! Profile synced to cloud.');
+  };
+
+  const handleSwitchRole = async (nextRole: UserRole) => {
+    if (!currentUser) return;
+    try {
+      const saved = await updateUserProfile(currentUser, { role: nextRole });
+      setCurrentUser(saved);
+      setSelectedCafeId(null);
+      setShowOnboardingWizard(false);
+      setActiveTab(nextRole === 'owner' ? 'partner' : 'explore');
+      showToast(
+        nextRole === 'owner'
+          ? 'Switched to Cafe Owner view.'
+          : 'Switched to Gamer view.'
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      showToast('Could not switch account mode. Please try again.');
+    }
   };
 
   const handlePaymentSuccess = async (payment: CompletedPaymentResult) => {
@@ -211,6 +255,7 @@ export default function App() {
       id: `bkg-${Date.now()}`,
       passCode: generatePassCode(),
       cafeId: pendingDraft.cafe.id,
+      cafeOwnerId: pendingDraft.cafe.ownerId,
       cafeName: pendingDraft.cafe.name,
       cafeLocation: `${pendingDraft.cafe.area}, ${pendingDraft.cafe.city}`,
       gamerId: currentUser.uid,
@@ -248,29 +293,27 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
 
-    // Immediate state update + non-blocking persistence
-    setBookings((prev) => [newBooking, ...prev]);
-    setPendingDraft(null);
-    setActivePassModal(newBooking);
-    await createBooking(newBooking);
-    showToast(`Booking confirmed! Pass ${newBooking.passCode} ready.`);
+    try {
+      const saved = await createBooking(newBooking, pendingDraft.cafe.ownerId);
+      setPendingDraft(null);
+      setActivePassModal(saved);
+      showToast(`Booking confirmed! Pass ${saved.passCode} ready.`);
+    } catch {
+      showToast('Could not save booking to cloud. Please try again.');
+    }
   };
 
   const handleCafeCreated = async (newCafe: Cafe) => {
-    // Immediate state update so cafe appears live without waiting on network
-    setCafes((prev) => [newCafe, ...prev.filter((c) => c.id !== newCafe.id)]);
+    const saved = await createCafeInCloud(newCafe);
+    setCafes((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
     setShowOnboardingWizard(false);
     setActiveTab('partner');
-    await saveCafe(newCafe);
-    showToast(`Published! ${newCafe.name} is now live on Wasdo.`);
+    showToast(`Published! ${saved.name} is now live across all devices.`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleCafeUpdated = async (updatedCafe: Cafe) => {
-    setCafes((prev) =>
-      prev.map((c) => (c.id === updatedCafe.id ? updatedCafe : c))
-    );
-    await saveCafe(updatedCafe);
+    await updateCafeInCloud(updatedCafe);
     showToast('Published! Cafe listing updated live.');
   };
 
@@ -278,40 +321,54 @@ export default function App() {
     bookingId: string,
     status: BookingStatus
   ) => {
-    setBookings((prev) =>
-      prev.map((b) => (b.id === bookingId ? { ...b, bookingStatus: status } : b))
-    );
-    await updateBookingStatus(bookingId, status);
+    const booking = bookings.find((b) => b.id === bookingId);
+    if (!booking) return;
+    try {
+      await updateBookingStatus(bookingId, booking.cafeId, status);
+    } catch {
+      showToast('Could not update booking status.');
+    }
   };
 
   const handleUpdateSnackStatus = async (
     bookingId: string,
     status: SnackOrderStatus
   ) => {
-    setBookings((prev) =>
-      prev.map((b) => (b.id === bookingId ? { ...b, snackStatus: status } : b))
-    );
-    await updateSnackStatus(bookingId, status);
+    try {
+      await updateSnackStatus(bookingId, status);
+    } catch {
+      showToast('Could not update snack status.');
+    }
   };
 
   const handleToggleCafeBalanceSettled = async (
     bookingId: string,
     settled: boolean
   ) => {
-    setBookings((prev) =>
-      prev.map((b) =>
-        b.id === bookingId ? { ...b, cafeBalanceSettled: settled } : b
-      )
-    );
-    await updateCafeBalanceSettled(bookingId, settled);
-    showToast(
-      settled
-        ? 'Counter balance marked as paid.'
-        : 'Counter balance marked as due.'
-    );
+    try {
+      await updateCafeBalanceSettled(bookingId, settled);
+      showToast(
+        settled
+          ? 'Counter balance marked as paid.'
+          : 'Counter balance marked as due.'
+      );
+    } catch {
+      showToast('Could not update counter balance status.');
+    }
   };
 
-  // Mandatory first-page Sign In / Sign Up Auth Gate
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center p-6">
+        <div className="text-center space-y-2">
+          <p className="text-lg font-bold tracking-tight text-[#111827]">Wasdo</p>
+          <p className="text-xs text-[#6B7280]">Connecting to live cloud...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Mandatory first-page Google Sign-In Auth Gate
   if (!currentUser) {
     return (
       <>
@@ -388,6 +445,7 @@ export default function App() {
               currentUser.role === 'gamer' ? gamerLoyaltyCards : undefined
             }
             onSaveProfile={handleSaveProfile}
+            onSwitchRole={handleSwitchRole}
             onUpdateCafe={handleCafeUpdated}
             onLogout={handleLogout}
           />
@@ -404,6 +462,7 @@ export default function App() {
           <CafeDetailBooking
             cafe={selectedCafe}
             bookings={bookings}
+            seatLocks={seatLocks}
             currentUser={currentUser}
             onBack={() => setSelectedCafeId(null)}
             onProceedToCheckout={(draft) => setPendingDraft(draft)}
@@ -423,7 +482,7 @@ export default function App() {
                 setShowOnboardingWizard(true);
                 setActiveTab('partner');
               } else {
-                handleLogout();
+                void handleSwitchRole('owner');
               }
             }}
           />
@@ -441,7 +500,7 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Razorpay Checkout Modal */}
+      {/* Checkout Modal */}
       {pendingDraft && (
         <RazorpayModal
           draft={pendingDraft}

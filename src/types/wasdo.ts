@@ -73,6 +73,7 @@ export interface Cafe {
   galleryImages?: string[];
   ownerId: string;
   ownerEmail?: string;
+  isListed?: boolean;
   createdAt: string;
 }
 
@@ -87,10 +88,24 @@ export type BookingStatus = 'confirmed' | 'checked-in' | 'completed' | 'cancelle
 export type SnackOrderStatus = 'none' | 'pending' | 'preparing' | 'delivered';
 export type PaymentMethodType = 'upi' | 'card' | 'wallet' | 'razorpay';
 
+export interface SeatLock {
+  bookingId: string;
+  cafeId: string;
+  cafeOwnerId: string;
+  gamerId: string;
+  date: string;
+  timeSlot: string;
+  durationHours: number;
+  selectedSeats: string[];
+  bookingStatus: BookingStatus;
+  createdAt: string;
+}
+
 export interface Booking {
   id: string;
   passCode: string;
   cafeId: string;
+  cafeOwnerId?: string;
   cafeName: string;
   cafeLocation: string;
   gamerId?: string;
@@ -108,7 +123,7 @@ export interface Booking {
   stationSubtotal: number;
   snacks: CartSnackItem[];
   snacksSubtotal: number;
-  /** Wasdo Loyalty Card: free snack redeemed after every 5 visits across all cafes */
+  /** Wasdo Loyalty Card: free snack redeemed after every 5 visits at this cafe */
   loyaltyRewardSnackId?: string;
   loyaltyRewardSnackName?: string;
   loyaltyDiscountAmount?: number;
