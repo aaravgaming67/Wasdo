@@ -288,13 +288,17 @@
           "type": "string",
           "maxLength": 64
         },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["pending_verification", "paid", "pay_at_cafe"]
+        },
         "paymentMode": {
           "type": "string",
-          "enum": ["razorpay_split", "direct_upi", "pay_at_cafe"]
+          "enum": ["direct_upi", "pay_at_cafe"]
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["upi", "card", "wallet", "razorpay"]
+          "enum": ["upi", "card", "wallet"]
         },
         "paymentDetail": {
           "type": "string",

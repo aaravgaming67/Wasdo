@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Building2,
   Check,
   Plus,
   Smartphone,
@@ -12,7 +11,6 @@ import {
 import type {
   Cafe,
   CafePayoutDetails,
-  CafePayoutMethod,
   ConsoleOption,
   OwnerSession,
   SnackCategory,
@@ -20,9 +18,8 @@ import type {
 } from '../types/wasdo';
 import { readUploadedImage } from '../lib/imageUpload';
 import {
-  isValidIfsc,
-  isValidUpiOrMobile,
-  maskBankAccount,
+  buildSampleCafeUpiId,
+  isValidUpiVpa,
   WASDO_BOOKING_FEE_INR,
 } from '../lib/payments';
 
@@ -51,7 +48,7 @@ const STEPS = [
   'Basics',
   'PC Specs',
   'Consoles',
-  'Payouts',
+  'Cafe UPI',
   'Snacks',
 ];
 
@@ -94,15 +91,9 @@ export function CafeOnboardingWizard({
     { id: 'con-draft-1', name: '', pricePerHour: '', count: '2' },
   ]);
 
-  // Step 4: Mandatory Cafe Payout Details (UPI or Bank Account)
-  const [payoutMethod, setPayoutMethod] = useState<CafePayoutMethod>('upi');
+  // Step 4: Mandatory Cafe UPI Setup (VPA + Payee Name)
   const [accountHolderName, setAccountHolderName] = useState(owner.name || '');
   const [cafeUpiId, setCafeUpiId] = useState('');
-  const [bankAccountNumber, setBankAccountNumber] = useState('');
-  const [confirmBankAccount, setConfirmBankAccount] = useState('');
-  const [ifscCode, setIfscCode] = useState('');
-  const [bankName, setBankName] = useState('');
-  const [razorpayAccountId, setRazorpayAccountId] = useState('');
 
   // Step 5: Optional Snacks
   const [snacks, setSnacks] = useState<SnackDraft[]>([]);
@@ -260,37 +251,13 @@ export function CafeOnboardingWizard({
 
     if (step === 3) {
       if (!accountHolderName.trim()) {
-        setError('Enter the beneficiary or cafe account holder name.');
+        setError('Enter the Payee Name shown to gamers in their UPI app.');
         return false;
       }
-      if (payoutMethod === 'upi') {
-        if (!isValidUpiOrMobile(cafeUpiId)) {
-          setError(
-            'Enter a valid cafe UPI ID (e.g. cafe@okaxis) or 10-digit UPI mobile number.'
-          );
-          return false;
-        }
-      } else {
-        const acctDigits = bankAccountNumber.replace(/\D/g, '');
-        const confirmDigits = confirmBankAccount.replace(/\D/g, '');
-        if (acctDigits.length < 9 || acctDigits.length > 18) {
-          setError('Enter a valid bank account number (9 to 18 digits).');
-          return false;
-        }
-        if (acctDigits !== confirmDigits) {
-          setError('Bank account numbers do not match.');
-          return false;
-        }
-        if (!isValidIfsc(ifscCode)) {
-          setError('Enter a valid 11-character IFSC code (e.g. HDFC0001234).');
-          return false;
-        }
-      }
-      if (
-        razorpayAccountId.trim() &&
-        !/^acc_[A-Za-z0-9]{10,24}$/.test(razorpayAccountId.trim())
-      ) {
-        setError('Razorpay Route Linked Account ID should start with acc_ (or leave blank).');
+      if (!isValidUpiVpa(cafeUpiId)) {
+        setError(
+          'Enter a valid Cafe UPI ID (VPA), e.g. cafename@okicici or cafename@ybl.'
+        );
         return false;
       }
       return true;
@@ -348,20 +315,9 @@ export function CafeOnboardingWizard({
       }
 
       const payoutDetails: CafePayoutDetails = {
-        payoutMethod,
+        payoutMethod: 'upi',
         accountHolderName: accountHolderName.trim(),
-        upiId: payoutMethod === 'upi' ? cafeUpiId.trim() : undefined,
-        bankAccountNumber:
-          payoutMethod === 'bank'
-            ? bankAccountNumber.replace(/\D/g, '')
-            : undefined,
-        ifscCode:
-          payoutMethod === 'bank' ? ifscCode.trim().toUpperCase() : undefined,
-        bankName:
-          payoutMethod === 'bank' && bankName.trim()
-            ? bankName.trim()
-            : undefined,
-        razorpayAccountId: razorpayAccountId.trim() || undefined,
+        upiId: cafeUpiId.trim(),
       };
 
       const newCafe: Cafe = {
@@ -414,8 +370,8 @@ export function CafeOnboardingWizard({
             Register your gaming cafe
           </h1>
           <p className="mt-1 text-sm text-[#4B5563]">
-            Complete specs and link your cafe UPI or bank details to receive
-            booking payments directly.
+            Complete specs and link your Cafe UPI ID (VPA) to receive booking
+            payments directly.
           </p>
         </div>
 
@@ -886,71 +842,23 @@ export function CafeOnboardingWizard({
           </div>
         )}
 
-        {/* STEP 4: Mandatory Cafe Payout Details (UPI or Bank Account) */}
+        {/* STEP 4: Mandatory Cafe UPI Setup (VPA + Payee Name) */}
         {step === 3 && (
           <div className="space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">
-                Link cafe UPI or bank account *
-              </h2>
-              <p className="text-xs text-[#6B7280] mt-0.5">
-                100% of your station &amp; snack fees go directly to your account
-                or cafe counter. Gamers pay a separate ₹{WASDO_BOOKING_FEE_INR}{' '}
-                Wasdo online booking fee.
-              </p>
-            </div>
-
-            {/* Payout Method Selector */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setPayoutMethod('upi');
-                  setError('');
-                }}
-                className={`min-h-[54px] px-4 py-3 rounded-xl border text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                  payoutMethod === 'upi'
-                    ? 'bg-[#111827] text-white border-[#111827]'
-                    : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
-                }`}
-              >
-                <Smartphone className="w-4 h-4 shrink-0" />
-                <div>
-                  <span className="block text-sm font-medium">Cafe UPI</span>
-                  <span
-                    className={`block text-[11px] ${
-                      payoutMethod === 'upi' ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
-                    }`}
-                  >
-                    Instant QR &amp; UPI app pay
-                  </span>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPayoutMethod('bank');
-                  setError('');
-                }}
-                className={`min-h-[54px] px-4 py-3 rounded-xl border text-left flex items-center gap-2.5 transition-colors cursor-pointer ${
-                  payoutMethod === 'bank'
-                    ? 'bg-[#111827] text-white border-[#111827]'
-                    : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
-                }`}
-              >
-                <Building2 className="w-4 h-4 shrink-0" />
-                <div>
-                  <span className="block text-sm font-medium">Bank Account</span>
-                  <span
-                    className={`block text-[11px] ${
-                      payoutMethod === 'bank' ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
-                    }`}
-                  >
-                    IMPS / NEFT / Razorpay
-                  </span>
-                </div>
-              </button>
+            <div className="flex items-start gap-3 pb-3 border-b border-[#E5E7EB]">
+              <div className="w-9 h-9 rounded-lg bg-[#111827] text-white flex items-center justify-center shrink-0">
+                <Smartphone className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Cafe UPI ID &amp; Payee Name *
+                </h2>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Gamers pay the exact locked total (booking + ₹
+                  {WASDO_BOOKING_FEE_INR} Wasdo fee) directly to this UPI ID via
+                  UPI app or QR code.
+                </p>
+              </div>
             </div>
 
             <div>
@@ -958,124 +866,54 @@ export function CafeOnboardingWizard({
                 htmlFor="onb-holder-name"
                 className="block text-xs font-medium text-[#374151] mb-1"
               >
-                Account Holder / Business Name *
+                Payee Name *
               </label>
               <input
                 id="onb-holder-name"
                 type="text"
                 value={accountHolderName}
                 onChange={(e) => setAccountHolderName(e.target.value)}
-                placeholder="e.g. Pulse Esports Pvt Ltd"
+                placeholder="e.g. Yuri's Yard Gaming"
                 className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
               />
             </div>
 
-            {payoutMethod === 'upi' ? (
-              <div>
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
                 <label
                   htmlFor="onb-upi-id"
-                  className="block text-xs font-medium text-[#374151] mb-1"
+                  className="block text-xs font-medium text-[#374151]"
                 >
-                  Cafe UPI ID or 10-Digit UPI Mobile Number *
+                  Cafe UPI ID (VPA) *
                 </label>
-                <input
-                  id="onb-upi-id"
-                  type="text"
-                  value={cafeUpiId}
-                  onChange={(e) => setCafeUpiId(e.target.value)}
-                  placeholder="e.g. yourcafe@okhdfcbank or 9876543210"
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
-                />
+                {name.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCafeUpiId(buildSampleCafeUpiId(name));
+                      if (!accountHolderName.trim()) {
+                        setAccountHolderName(name.trim());
+                      }
+                      setError('');
+                    }}
+                    className="text-xs font-medium text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
+                  >
+                    Use sample ({buildSampleCafeUpiId(name)})
+                  </button>
+                )}
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="onb-bank-acct"
-                      className="block text-xs font-medium text-[#374151] mb-1"
-                    >
-                      Bank Account Number *
-                    </label>
-                    <input
-                      id="onb-bank-acct"
-                      type="text"
-                      value={bankAccountNumber}
-                      onChange={(e) => setBankAccountNumber(e.target.value)}
-                      placeholder="Account number"
-                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="onb-bank-confirm"
-                      className="block text-xs font-medium text-[#374151] mb-1"
-                    >
-                      Confirm Account Number *
-                    </label>
-                    <input
-                      id="onb-bank-confirm"
-                      type="text"
-                      value={confirmBankAccount}
-                      onChange={(e) => setConfirmBankAccount(e.target.value)}
-                      placeholder="Re-enter account number"
-                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="onb-ifsc"
-                      className="block text-xs font-medium text-[#374151] mb-1"
-                    >
-                      IFSC Code *
-                    </label>
-                    <input
-                      id="onb-ifsc"
-                      type="text"
-                      value={ifscCode}
-                      onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                      placeholder="e.g. HDFC0001234"
-                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] uppercase"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="onb-bank-name"
-                      className="block text-xs font-medium text-[#374151] mb-1"
-                    >
-                      Bank Name (optional)
-                    </label>
-                    <input
-                      id="onb-bank-name"
-                      type="text"
-                      value={bankName}
-                      onChange={(e) => setBankName(e.target.value)}
-                      placeholder="e.g. HDFC Bank"
-                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div>
-              <label
-                htmlFor="onb-rzp-acc"
-                className="block text-xs font-medium text-[#374151] mb-1"
-              >
-                Razorpay Route Linked Account ID (optional)
-              </label>
               <input
-                id="onb-rzp-acc"
+                id="onb-upi-id"
                 type="text"
-                value={razorpayAccountId}
-                onChange={(e) => setRazorpayAccountId(e.target.value)}
-                placeholder="acc_... (for automatic Razorpay split settlements)"
-                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-xs sm:text-sm text-[#111827] focus:border-[#111827]"
+                value={cafeUpiId}
+                onChange={(e) => setCafeUpiId(e.target.value)}
+                placeholder="e.g. cafename@okicici or cafename@ybl"
+                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
               />
+              <p className="mt-1.5 text-[11px] text-[#6B7280]">
+                Supports any valid UPI VPA (@okicici, @ybl, @okhdfcbank, @ptyes,
+                etc.).
+              </p>
             </div>
           </div>
         )}
@@ -1190,11 +1028,9 @@ export function CafeOnboardingWizard({
                       .join(', ')}`}
               </p>
               <p className="text-[#4B5563]">
-                Payouts:{' '}
+                Direct UPI:{' '}
                 <span className="font-mono text-[#111827]">
-                  {payoutMethod === 'upi'
-                    ? `UPI ${cafeUpiId}`
-                    : `Bank ${maskBankAccount(bankAccountNumber)} (${ifscCode})`}
+                  {cafeUpiId} ({accountHolderName})
                 </span>
               </p>
             </div>

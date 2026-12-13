@@ -68,15 +68,12 @@ service cloud.firestore {
 
     function isValidPayoutDetails(payout) {
       return payout is map &&
-        payout.keys().hasAll(['payoutMethod', 'accountHolderName']) &&
-        payout.keys().hasOnly(['payoutMethod', 'accountHolderName', 'upiId', 'bankAccountNumber', 'ifscCode', 'bankName', 'razorpayAccountId']) &&
-        payout.payoutMethod in ['upi', 'bank'] &&
+        payout.keys().hasAll(['payoutMethod', 'accountHolderName', 'upiId']) &&
+        payout.keys().hasOnly(['payoutMethod', 'accountHolderName', 'upiId']) &&
+        payout.payoutMethod == 'upi' &&
         payout.accountHolderName is string && payout.accountHolderName.size() >= 1 && payout.accountHolderName.size() <= 120 &&
-        (!('upiId' in payout) || (payout.upiId is string && payout.upiId.size() <= 100)) &&
-        (!('bankAccountNumber' in payout) || (payout.bankAccountNumber is string && payout.bankAccountNumber.size() <= 32)) &&
-        (!('ifscCode' in payout) || (payout.ifscCode is string && payout.ifscCode.size() <= 20)) &&
-        (!('bankName' in payout) || (payout.bankName is string && payout.bankName.size() <= 100)) &&
-        (!('razorpayAccountId' in payout) || (payout.razorpayAccountId is string && payout.razorpayAccountId.size() <= 40));
+        payout.upiId is string && payout.upiId.size() >= 5 && payout.upiId.size() <= 100 &&
+        payout.upiId.matches('^[a-zA-Z0-9._\\-]{2,64}@[a-zA-Z0-9]{2,32}$');
     }
 
     function isValidCafe(data) {
@@ -131,7 +128,7 @@ service cloud.firestore {
           'loyaltyRewardSnackId', 'loyaltyRewardSnackName', 'loyaltyDiscountAmount',
           'platformFee', 'cafePayoutAmount', 'totalAmount', 'amountPaidNow',
           'balanceDueAtCafe', 'cafeBalanceSettled', 'paymentId', 'platformFeeUtr',
-          'cafePaymentUtr', 'paymentMode', 'paymentMethod', 'paymentDetail',
+          'cafePaymentUtr', 'paymentStatus', 'paymentMode', 'paymentMethod', 'paymentDetail',
           'bookingStatus', 'snackStatus', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -169,8 +166,9 @@ service cloud.firestore {
         data.paymentId is string && data.paymentId.size() >= 1 && data.paymentId.size() <= 120 &&
         (!('platformFeeUtr' in data) || (data.platformFeeUtr is string && data.platformFeeUtr.size() <= 64)) &&
         (!('cafePaymentUtr' in data) || (data.cafePaymentUtr is string && data.cafePaymentUtr.size() <= 64)) &&
-        data.paymentMode in ['razorpay_split', 'direct_upi', 'pay_at_cafe'] &&
-        data.paymentMethod in ['upi', 'card', 'wallet', 'razorpay'] &&
+        (!('paymentStatus' in data) || data.paymentStatus in ['pending_verification', 'paid', 'pay_at_cafe']) &&
+        data.paymentMode in ['direct_upi', 'pay_at_cafe'] &&
+        data.paymentMethod in ['upi', 'card', 'wallet'] &&
         data.paymentDetail is string && data.paymentDetail.size() >= 1 && data.paymentDetail.size() <= 200 &&
         data.bookingStatus in ['confirmed', 'checked-in', 'completed', 'cancelled'] &&
         data.snackStatus in ['none', 'pending', 'preparing', 'delivered'] &&
@@ -398,7 +396,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           // Admin override
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['bookingStatus', 'snackStatus', 'cafeBalanceSettled', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['bookingStatus', 'snackStatus', 'cafeBalanceSettled', 'paymentStatus', 'updatedAt'])) ||
           // Cafe owner updates booking status (locked once terminal)
           (
             existing().cafeOwnerId == request.auth.uid &&
@@ -420,7 +418,14 @@ service cloud.firestore {
             existing().bookingStatus != 'completed' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['cafeBalanceSettled', 'updatedAt'])
           ) ||
-          // Gamer cancels their own confirmed booking
+          // Cafe owner verifies direct UPI payment status (locked once terminal)
+          (
+            existing().cafeOwnerId == request.auth.uid &&
+            existing().bookingStatus != 'cancelled' &&
+            existing().bookingStatus != 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'updatedAt'])
+          ) ||
+          // Gamer cancels their own confirmed booking (manual or 15-min no-show auto-cancel)
           (
             existing().gamerId == request.auth.uid &&
             existing().bookingStatus == 'confirmed' &&

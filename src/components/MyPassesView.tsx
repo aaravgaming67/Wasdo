@@ -1,6 +1,7 @@
 import { ArrowRight, QrCode } from 'lucide-react';
 import type { Booking } from '../types/wasdo';
 import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
+import { formatDeadlineTime, getBookingNoShowDeadline } from '../lib/weeks';
 import { LoyaltyCardList } from './LoyaltyCard';
 
 interface MyPassesViewProps {
@@ -130,6 +131,15 @@ export function MyPassesView({
                         .join(', ')}
                     </p>
                   )}
+                  {booking.bookingStatus === 'confirmed' && (() => {
+                    const dl = getBookingNoShowDeadline(booking);
+                    if (!dl) return null;
+                    return (
+                      <p className="mt-1 text-[11px] text-[#4B5563] font-mono tabular-nums">
+                        Check in by {formatDeadlineTime(dl)} (15m auto-cancel window)
+                      </p>
+                    );
+                  })()}
                 </div>
 
                 <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-3 sm:pt-0 border-t sm:border-t-0 border-[#E5E7EB] shrink-0">
@@ -140,8 +150,7 @@ export function MyPassesView({
                     {booking.paymentMode === 'pay_at_cafe' &&
                       (booking.balanceDueAtCafe ?? 0) > 0 && (
                         <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
-                          {booking.platformFeeUtr ||
-                          booking.paymentMethod === 'razorpay'
+                          {booking.platformFeeUtr
                             ? booking.cafeBalanceSettled
                               ? `₹${booking.amountPaidNow ?? 5} fee · Counter paid`
                               : `₹${booking.amountPaidNow ?? 5} fee paid · ₹${booking.balanceDueAtCafe} at cafe`
@@ -152,7 +161,9 @@ export function MyPassesView({
                       )}
                     {booking.paymentMode !== 'pay_at_cafe' && (
                       <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
-                        Paid online to cafe
+                        {booking.paymentStatus === 'paid'
+                          ? 'Direct UPI · Paid'
+                          : 'Direct UPI · Pending verification'}
                       </p>
                     )}
                   </div>

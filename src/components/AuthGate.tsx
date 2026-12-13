@@ -200,7 +200,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                     </p>
                     <p className="text-xs text-[#6B7280] mt-0.5">
                       Register your gaming cafe, track live booked seats, manage
-                      payouts
+                      UPI payments &amp; sales
                     </p>
                   </div>
                 </div>

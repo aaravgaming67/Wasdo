@@ -130,9 +130,7 @@ export function CafeDetailBooking({
 }: CafeDetailBookingProps) {
   const upcomingDays = useMemo(() => getUpcomingDays(7), []);
   const hasConsoles = cafe.hasConsoles && cafe.consoles.length > 0;
-  const canPayOnline = Boolean(
-    cafe.payoutDetails?.upiId || cafe.payoutDetails?.bankAccountNumber
-  );
+  const canPayOnline = true;
 
   const [step, setStep] = useState<'seats' | 'snacks'>('seats');
   const [activePhoto, setActivePhoto] = useState<string>(cafe.imageUrl || '');
@@ -1268,7 +1266,7 @@ export function CafeDetailBooking({
             )}
           </div>
 
-          {/* Right 5 columns: Gamer Details + Order Summary & Razorpay CTA */}
+          {/* Right 5 columns: Gamer Details + Order Summary & Direct UPI CTA */}
           <aside className="lg:col-span-5 lg:sticky lg:top-24">
             <div className="bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-5">
               <div className="pb-4 border-b border-[#E5E7EB]">
@@ -1418,7 +1416,7 @@ export function CafeDetailBooking({
                     onClick={() => void handleCheckout('direct_upi')}
                     className="w-full h-12 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer tabular-nums disabled:opacity-60"
                   >
-                    Pay Online · ₹{totalAmount}
+                    Proceed to Pay · ₹{totalAmount.toFixed(2)}
                   </button>
                 )}
 
@@ -1438,9 +1436,10 @@ export function CafeDetailBooking({
                 </button>
               </div>
 
-              <p className="text-[11px] text-[#6B7280] text-center tabular-nums">
-                Pay ₹{totalAmount} directly to {cafe.name} in one step (includes
-                ₹{platformFee} Wasdo booking fee)
+              <p className="text-[11px] text-[#6B7280] text-center tabular-nums leading-relaxed">
+                Locked fixed-amount UPI payment directly to {cafe.name} (includes
+                ₹{platformFee} Wasdo booking fee). Check in within 15 mins of
+                slot start or your booking auto-cancels.
               </p>
             </div>
           </aside>

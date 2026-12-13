@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Camera, Check, ImagePlus, LogOut, Trash2, Upload } from 'lucide-react';
 import type { Cafe, UserSession } from '../types/wasdo';
 import { readUploadedImage } from '../lib/imageUpload';
+import { buildSampleCafeUpiId, isValidUpiVpa } from '../lib/payments';
 import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
 import { LoyaltyCardList } from './LoyaltyCard';
 
@@ -52,6 +53,13 @@ export function ProfileView({
   const [cafeAddress, setCafeAddress] = useState(activeCafe?.address || '');
   const [cafeHours, setCafeHours] = useState(activeCafe?.openHours || '');
   const [cafeDesc, setCafeDesc] = useState(activeCafe?.description || '');
+  const [cafePayeeName, setCafePayeeName] = useState(
+    activeCafe?.payoutDetails?.accountHolderName || activeCafe?.name || ''
+  );
+  const [cafeUpiId, setCafeUpiId] = useState(
+    activeCafe?.payoutDetails?.upiId ||
+      (activeCafe ? buildSampleCafeUpiId(activeCafe.name) : '')
+  );
   const [cafeCoverUrl, setCafeCoverUrl] = useState(activeCafe?.imageUrl || '');
   const [cafeGallery, setCafeGallery] = useState<string[]>(
     activeCafe?.galleryImages || []
@@ -65,6 +73,12 @@ export function ProfileView({
     setCafeAddress(activeCafe.address);
     setCafeHours(activeCafe.openHours);
     setCafeDesc(activeCafe.description || '');
+    setCafePayeeName(
+      activeCafe.payoutDetails?.accountHolderName || activeCafe.name
+    );
+    setCafeUpiId(
+      activeCafe.payoutDetails?.upiId || buildSampleCafeUpiId(activeCafe.name)
+    );
     setCafeCoverUrl(activeCafe.imageUrl || '');
     setCafeGallery(activeCafe.galleryImages || []);
     setCafeSavedMsg('');
@@ -141,6 +155,16 @@ export function ProfileView({
   const handleSubmitCafeDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCafe || !cafeName.trim()) return;
+    if (!cafePayeeName.trim()) {
+      setUploadError('Enter the Payee Name for cafe UPI payments.');
+      return;
+    }
+    if (!isValidUpiVpa(cafeUpiId)) {
+      setUploadError(
+        'Enter a valid Cafe UPI ID (VPA), e.g. cafename@okicici or cafename@ybl.'
+      );
+      return;
+    }
     setSavingCafe(true);
     setCafeSavedMsg('');
     setUploadError('');
@@ -151,6 +175,11 @@ export function ProfileView({
         address: cafeAddress.trim() || activeCafe.address,
         openHours: cafeHours.trim() || activeCafe.openHours,
         description: cafeDesc.trim(),
+        payoutDetails: {
+          payoutMethod: 'upi',
+          accountHolderName: cafePayeeName.trim(),
+          upiId: cafeUpiId.trim(),
+        },
         imageUrl: cafeCoverUrl || activeCafe.imageUrl,
         galleryImages: cafeGallery,
       });
@@ -528,6 +557,56 @@ export function ProfileView({
               placeholder="e.g. Gigabit fiber, acoustic booths, specialty pour-over bar"
               className="w-full p-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827] resize-none"
             />
+          </div>
+
+          {/* Cafe UPI Payout Setup */}
+          <div className="pt-4 border-t border-[#E5E7EB] space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[#111827]">
+                Cafe UPI Setup (Direct Payments) *
+              </h3>
+              <p className="text-xs text-[#6B7280] mt-0.5">
+                Used to generate locked-amount UPI deep links and QR codes for
+                gamers at checkout.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="edit-cafe-payee"
+                  className="block text-xs font-medium text-[#374151] mb-1"
+                >
+                  Payee Name *
+                </label>
+                <input
+                  id="edit-cafe-payee"
+                  type="text"
+                  required
+                  value={cafePayeeName}
+                  onChange={(e) => setCafePayeeName(e.target.value)}
+                  placeholder="e.g. Yuri's Yard Gaming"
+                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-cafe-upi"
+                  className="block text-xs font-medium text-[#374151] mb-1"
+                >
+                  Cafe UPI ID (VPA) *
+                </label>
+                <input
+                  id="edit-cafe-upi"
+                  type="text"
+                  required
+                  value={cafeUpiId}
+                  onChange={(e) => setCafeUpiId(e.target.value)}
+                  placeholder="e.g. cafename@okicici or cafename@ybl"
+                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-4 pt-2">

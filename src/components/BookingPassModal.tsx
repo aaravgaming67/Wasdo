@@ -1,56 +1,18 @@
-import { CheckCircle2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import { CheckCircle2, Clock, X, XCircle } from 'lucide-react';
 import type { Booking } from '../types/wasdo';
+import {
+  buildPassCheckInUrl,
+  formatDeadlineTime,
+  getBookingNoShowDeadline,
+  NO_SHOW_GRACE_MINUTES,
+} from '../lib/weeks';
 
 interface BookingPassModalProps {
   booking: Booking;
   onClose: () => void;
   onViewAllPasses?: () => void;
-}
-
-/** Deterministic minimalist QR pattern derived from passCode for check-in scanning */
-function PassQrSvg({ code }: { code: string }) {
-  const size = 11;
-  const cells: boolean[][] = Array.from({ length: size }, (_, r) =>
-    Array.from({ length: size }, (_, c) => {
-      // Three finder corners
-      const inTopLeft = r < 3 && c < 3;
-      const inTopRight = r < 3 && c >= size - 3;
-      const inBottomLeft = r >= size - 3 && c < 3;
-      if (inTopLeft || inTopRight || inBottomLeft) {
-        const lr = r >= size - 3 ? r - (size - 3) : r;
-        const lc = c >= size - 3 ? c - (size - 3) : c;
-        return lr === 0 || lr === 2 || lc === 0 || lc === 2 || (lr === 1 && lc === 1);
-      }
-      const charCode = code.charCodeAt((r * size + c) % code.length);
-      return ((charCode + r * 7 + c * 13) % 3) !== 0;
-    })
-  );
-
-  return (
-    <svg
-      viewBox={`0 0 ${size * 10} ${size * 10}`}
-      className="w-24 h-24 shrink-0"
-      role="img"
-      aria-label={`Check-in QR code for pass ${code}`}
-    >
-      <rect width={size * 10} height={size * 10} fill="#FFFFFF" />
-      {cells.map((row, r) =>
-        row.map((filled, c) =>
-          filled ? (
-            <rect
-              key={`${r}-${c}`}
-              x={c * 10 + 1}
-              y={r * 10 + 1}
-              width={8}
-              height={8}
-              rx={1.5}
-              fill="#111827"
-            />
-          ) : null
-        )
-      )}
-    </svg>
-  );
 }
 
 const SNACK_STATUS_LABELS: Record<Booking['snackStatus'], string> = {
@@ -72,6 +34,31 @@ export function BookingPassModal({
   onClose,
   onViewAllPasses,
 }: BookingPassModalProps) {
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const checkInUrl = buildPassCheckInUrl(booking);
+  const noShowDeadline = getBookingNoShowDeadline(booking);
+
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(checkInUrl, {
+      width: 240,
+      margin: 1,
+      color: { dark: '#111827', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl('');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [checkInUrl]);
+
+  const isCancelled = booking.bookingStatus === 'cancelled';
+
   return (
     <div
       role="dialog"
@@ -83,7 +70,11 @@ export function BookingPassModal({
         {/* Header */}
         <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-5 h-5 text-[#111827] shrink-0" />
+            {isCancelled ? (
+              <XCircle className="w-5 h-5 text-[#B91C1C] shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-5 h-5 text-[#111827] shrink-0" />
+            )}
             <div>
               <h2
                 id="booking-pass-title"
@@ -110,21 +101,71 @@ export function BookingPassModal({
         {/* Pass Body */}
         <div className="p-5 overflow-y-auto space-y-5">
           {/* QR & Pass Code Block */}
-          <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-xs text-[#6B7280]">Show at front desk</p>
-              <p className="mt-1 font-mono text-2xl font-bold tracking-tight text-[#111827] tabular-nums">
+          <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs text-[#6B7280]">Scan at front desk</p>
+                <p className="mt-1 font-mono text-2xl font-bold tracking-tight text-[#111827] tabular-nums">
+                  {booking.passCode}
+                </p>
+                <p className="mt-1.5 text-sm font-semibold text-[#111827] truncate">
+                  {booking.cafeName}
+                </p>
+                <p className="text-xs text-[#6B7280] truncate">
+                  {booking.cafeLocation}
+                </p>
+              </div>
+              <div className="p-2 bg-white border border-[#E5E7EB] rounded-xl shrink-0">
+                {qrDataUrl ? (
+                  <img
+                    src={qrDataUrl}
+                    alt={`Check-in QR code for pass ${booking.passCode}`}
+                    className="w-24 h-24 block"
+                  />
+                ) : (
+                  <div className="w-24 h-24 bg-[#F8F9FA] flex items-center justify-center text-[10px] font-mono text-[#6B7280]">
+                    {booking.passCode}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[#6B7280] leading-relaxed border-t border-[#E5E7EB] pt-2.5">
+              When {booking.cafeName} scans this QR code (or enters{' '}
+              <span className="font-mono font-semibold text-[#111827]">
                 {booking.passCode}
-              </p>
-              <p className="mt-1.5 text-sm font-semibold text-[#111827] truncate">
-                {booking.cafeName}
-              </p>
-              <p className="text-xs text-[#6B7280] truncate">{booking.cafeLocation}</p>
-            </div>
-            <div className="p-2 bg-white border border-[#E5E7EB] rounded-xl">
-              <PassQrSvg code={booking.passCode} />
-            </div>
+              </span>
+              ), it opens your Wasdo Check-In card to confirm your seats, snack
+              order, and payment before marking you Checked In.
+            </p>
           </div>
+
+          {/* 15-Minute Check-In Deadline Notice */}
+          {booking.bookingStatus === 'confirmed' && noShowDeadline && (
+            <div className="px-4 py-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-xl flex items-start gap-2.5">
+              <Clock className="w-4 h-4 text-[#111827] shrink-0 mt-0.5" />
+              <p className="text-xs text-[#374151] leading-relaxed">
+                Arrive &amp; check in by{' '}
+                <span className="font-mono font-semibold text-[#111827] tabular-nums">
+                  {formatDeadlineTime(noShowDeadline)}
+                </span>{' '}
+                ({NO_SHOW_GRACE_MINUTES}-minute grace window). Bookings with no
+                check-in within {NO_SHOW_GRACE_MINUTES} minutes are{' '}
+                <span className="font-semibold text-[#111827]">
+                  automatically cancelled
+                </span>{' '}
+                and seats are released.
+              </p>
+            </div>
+          )}
+
+          {isCancelled && (
+            <div className="px-4 py-3 bg-[#FEF2F2] border border-[#FECACA] rounded-xl">
+              <p className="text-xs font-medium text-[#B91C1C]">
+                This booking was cancelled and the reserved stations ({booking.seatAssigned}) have been released.
+              </p>
+            </div>
+          )}
 
           {/* Station & Schedule Details */}
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3.5 text-sm">
@@ -210,21 +251,24 @@ export function BookingPassModal({
               booking.paymentMode === 'pay_at_cafe' &&
               (booking.balanceDueAtCafe ?? cafeShare) > 0;
             const hasOnlinePrepayment =
-              Boolean(booking.platformFeeUtr) ||
-              booking.paymentMethod === 'razorpay' ||
-              !isPayAtCafe;
+              Boolean(booking.platformFeeUtr) || !isPayAtCafe;
             const paidNow = hasOnlinePrepayment
               ? booking.amountPaidNow ?? (isPayAtCafe ? fee : booking.totalAmount)
               : 0;
             const dueAtCafe =
               booking.balanceDueAtCafe ?? (isPayAtCafe ? cafeShare : 0);
+            const paymentStatusLabel = isPayAtCafe
+              ? booking.cafeBalanceSettled
+                ? 'Paid at Counter'
+                : 'Pay at Cafe'
+              : booking.paymentStatus === 'paid'
+                ? 'Paid (Verified)'
+                : 'Pending Verification';
 
             return (
               <div className="pt-4 border-t border-[#E5E7EB] space-y-1.5 text-xs">
                 <div className="flex items-center justify-between text-[#6B7280]">
-                  <span>
-                    Stations &amp; Snacks ({booking.cafeName})
-                  </span>
+                  <span>Stations &amp; Snacks ({booking.cafeName})</span>
                   <span className="font-mono text-[#111827] tabular-nums">
                     ₹{cafeShare}
                   </span>
@@ -248,14 +292,20 @@ export function BookingPassModal({
                   </div>
                 ) : null}
                 <div className="flex items-center justify-between text-[#6B7280]">
-                  <span>Booking Ref</span>
+                  <span>Booking Ref (tr)</span>
                   <span className="font-mono text-[#111827]">
                     {booking.paymentId}
                   </span>
                 </div>
+                <div className="flex items-center justify-between text-[#6B7280]">
+                  <span>Payment Status</span>
+                  <span className="font-medium text-[#111827]">
+                    {paymentStatusLabel}
+                  </span>
+                </div>
                 {booking.cafePaymentUtr && (
                   <div className="flex items-center justify-between text-[#6B7280]">
-                    <span>Cafe Payment UTR</span>
+                    <span>UPI Transaction / UTR ID</span>
                     <span className="font-mono text-[#111827]">
                       {booking.cafePaymentUtr}
                     </span>

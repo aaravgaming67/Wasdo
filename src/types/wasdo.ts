@@ -42,17 +42,12 @@ export interface SnackItem {
   inStock?: boolean;
 }
 
-export type CafePayoutMethod = 'upi' | 'bank';
+export type CafePayoutMethod = 'upi';
 
 export interface CafePayoutDetails {
   payoutMethod: CafePayoutMethod;
   accountHolderName: string;
-  upiId?: string;
-  bankAccountNumber?: string;
-  ifscCode?: string;
-  bankName?: string;
-  /** Optional Razorpay Route Linked Account ID (acc_...) for automated split transfers */
-  razorpayAccountId?: string;
+  upiId: string;
 }
 
 export interface Cafe {
@@ -86,7 +81,8 @@ export interface CartSnackItem {
 
 export type BookingStatus = 'confirmed' | 'checked-in' | 'completed' | 'cancelled';
 export type SnackOrderStatus = 'none' | 'pending' | 'preparing' | 'delivered';
-export type PaymentMethodType = 'upi' | 'card' | 'wallet' | 'razorpay';
+export type PaymentMethodType = 'upi' | 'card' | 'wallet';
+export type BookingPaymentStatus = 'pending_verification' | 'paid' | 'pay_at_cafe';
 
 export interface SeatLock {
   bookingId: string;
@@ -133,16 +129,17 @@ export interface Booking {
   cafePayoutAmount: number;
   /** Total booking value (cafePayoutAmount + platformFee) paid to cafe */
   totalAmount: number;
-  /** Amount collected online right now (totalAmount for online UPI to cafe) */
+  /** Amount collected online right now (totalAmount for direct UPI to cafe) */
   amountPaidNow: number;
-  /** Remaining amount to be collected at the cafe counter (0 for online UPI, totalAmount for Pay at Cafe) */
+  /** Remaining amount to be collected at the cafe counter (0 for direct UPI, totalAmount for Pay at Cafe) */
   balanceDueAtCafe: number;
   /** True once cafe admin marks counter balance as collected */
   cafeBalanceSettled?: boolean;
   paymentId: string;
   platformFeeUtr?: string;
   cafePaymentUtr?: string;
-  paymentMode: 'razorpay_split' | 'direct_upi' | 'pay_at_cafe';
+  paymentStatus?: BookingPaymentStatus;
+  paymentMode: 'direct_upi' | 'pay_at_cafe';
   paymentMethod: PaymentMethodType;
   paymentDetail: string;
   bookingStatus: BookingStatus;

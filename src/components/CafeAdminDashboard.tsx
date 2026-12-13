@@ -1,23 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Building2,
   Camera,
   Check,
   Copy,
   ExternalLink,
   Image as ImageIcon,
   Plus,
+  QrCode,
+  Search,
   Smartphone,
   Star,
   Trash2,
   UtensilsCrossed,
+  X,
 } from 'lucide-react';
 import type {
   Booking,
+  BookingPaymentStatus,
   BookingStatus,
   Cafe,
   CafePayoutDetails,
-  CafePayoutMethod,
   CafeReview,
   OwnerSession,
   SnackCategory,
@@ -27,19 +29,21 @@ import type {
 } from '../types/wasdo';
 import { readUploadedImage } from '../lib/imageUpload';
 import {
+  buildSampleCafeUpiId,
   buildUpiDeepLink,
-  isValidIfsc,
-  isValidUpiOrMobile,
-  maskBankAccount,
+  isValidUpiVpa,
   WASDO_BOOKING_FEE_INR,
   WASDO_UPI_ID,
 } from '../lib/payments';
 import {
   computeCafeRatingSummary,
+  formatDeadlineTime,
   formatWeekRange,
   getBookingFeeAmount,
+  getBookingNoShowDeadline,
   getBookingWeekKey,
   getMondayKeyFromDate,
+  NO_SHOW_GRACE_MINUTES,
   wasFeePaidDirectlyOnlineByGamer,
 } from '../lib/weeks';
 import { AdminSeatMapView } from './AdminSeatMapView';
@@ -50,11 +54,18 @@ interface CafeAdminDashboardProps {
   bookings: Booking[];
   reviews?: CafeReview[];
   weeklySettlements?: WeeklySettlement[];
+  initialCheckInBookingId?: string | null;
+  initialCheckInPassCode?: string | null;
+  onClearCheckIn?: () => void;
   onRegisterAnotherCafe: () => void;
   onOpenProfileEditor: () => void;
   onUpdateBookingStatus: (bookingId: string, status: BookingStatus) => Promise<void>;
   onUpdateSnackStatus: (bookingId: string, status: SnackOrderStatus) => Promise<void>;
   onToggleCafeBalanceSettled: (bookingId: string, settled: boolean) => Promise<void>;
+  onUpdatePaymentStatus?: (
+    bookingId: string,
+    status: BookingPaymentStatus
+  ) => Promise<void>;
   onUpdateCafe: (cafe: Cafe) => Promise<void>;
   onDeleteCafe: (cafeId: string) => Promise<void>;
   onSubmitWeeklySettlement: (params: {
@@ -90,11 +101,15 @@ export function CafeAdminDashboard({
   bookings,
   reviews = [],
   weeklySettlements = [],
+  initialCheckInBookingId = null,
+  initialCheckInPassCode = null,
+  onClearCheckIn,
   onRegisterAnotherCafe,
   onOpenProfileEditor,
   onUpdateBookingStatus,
   onUpdateSnackStatus,
   onToggleCafeBalanceSettled,
+  onUpdatePaymentStatus,
   onUpdateCafe,
   onDeleteCafe,
   onSubmitWeeklySettlement,
@@ -104,6 +119,8 @@ export function CafeAdminDashboard({
     ownerCafes[0]?.id || ''
   );
   const [activeSection, setActiveSection] = useState<AdminSection>('seats');
+  const [passSearchQuery, setPassSearchQuery] = useState<string>('');
+  const [focusedCheckInId, setFocusedCheckInId] = useState<string | null>(null);
 
   // Inline price drafts for existing snacks
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
@@ -119,14 +136,9 @@ export function CafeAdminDashboard({
   const [addingSnack, setAddingSnack] = useState(false);
   const [menuError, setMenuError] = useState('');
 
-  // Payout editor state
-  const [payoutMethod, setPayoutMethod] = useState<CafePayoutMethod>('upi');
+  // Cafe UPI Settings state
   const [payoutHolder, setPayoutHolder] = useState('');
   const [payoutUpi, setPayoutUpi] = useState('');
-  const [payoutBankAcct, setPayoutBankAcct] = useState('');
-  const [payoutIfsc, setPayoutIfsc] = useState('');
-  const [payoutBankName, setPayoutBankName] = useState('');
-  const [payoutRzpAcc, setPayoutRzpAcc] = useState('');
   const [payoutError, setPayoutError] = useState('');
   const [savingPayout, setSavingPayout] = useState(false);
   const [payoutSaved, setPayoutSaved] = useState(false);
@@ -157,7 +169,28 @@ export function CafeAdminDashboard({
     [reviews, activeCafe]
   );
 
-  // Sync price drafts & payout details when cafe changes
+  // Auto-focus scanned QR pass when opened from ?checkin=...&pass=...
+  useEffect(() => {
+    if (!initialCheckInBookingId && !initialCheckInPassCode) return;
+    const matched = bookings.find(
+      (b) =>
+        (initialCheckInBookingId && b.id === initialCheckInBookingId) ||
+        (initialCheckInPassCode &&
+          b.passCode.toUpperCase() === initialCheckInPassCode.toUpperCase())
+    );
+    if (matched) {
+      if (ownerCafes.some((c) => c.id === matched.cafeId)) {
+        setSelectedCafeId(matched.cafeId);
+      }
+      setFocusedCheckInId(matched.id);
+      setPassSearchQuery(matched.passCode);
+      setActiveSection('bookings');
+    } else if (initialCheckInPassCode) {
+      setPassSearchQuery(initialCheckInPassCode);
+    }
+  }, [initialCheckInBookingId, initialCheckInPassCode, bookings, ownerCafes]);
+
+  // Sync price drafts & UPI settings when cafe changes
   useEffect(() => {
     if (!activeCafe) return;
     const next: Record<string, string> = {};
@@ -167,16 +200,17 @@ export function CafeAdminDashboard({
     setPriceDrafts(next);
 
     const p = activeCafe.payoutDetails;
-    setPayoutMethod(p?.payoutMethod || 'upi');
-    setPayoutHolder(p?.accountHolderName || owner.name || '');
-    setPayoutUpi(p?.upiId || '');
-    setPayoutBankAcct(p?.bankAccountNumber || '');
-    setPayoutIfsc(p?.ifscCode || '');
-    setPayoutBankName(p?.bankName || '');
-    setPayoutRzpAcc(p?.razorpayAccountId || '');
+    setPayoutHolder(p?.accountHolderName || activeCafe.name || owner.name || '');
+    setPayoutUpi(p?.upiId || buildSampleCafeUpiId(activeCafe.name));
     setPayoutError('');
     setPayoutSaved(false);
-  }, [activeCafe?.id, activeCafe?.snacks, activeCafe?.payoutDetails, owner.name]);
+  }, [
+    activeCafe?.id,
+    activeCafe?.name,
+    activeCafe?.snacks,
+    activeCafe?.payoutDetails,
+    owner.name,
+  ]);
 
   const cafeBookings = useMemo(() => {
     if (!activeCafe) return [];
@@ -431,57 +465,27 @@ export function CafeAdminDashboard({
     e.preventDefault();
     setPayoutError('');
     if (!payoutHolder.trim()) {
-      setPayoutError('Enter the account holder or business name.');
+      setPayoutError('Enter the Payee Name shown inside UPI apps.');
       return;
     }
-    if (payoutMethod === 'upi') {
-      if (!isValidUpiOrMobile(payoutUpi)) {
-        setPayoutError(
-          'Enter a valid UPI ID (e.g. cafe@okaxis) or 10-digit UPI mobile number.'
-        );
-        return;
-      }
-    } else {
-      const digits = payoutBankAcct.replace(/\D/g, '');
-      if (digits.length < 9 || digits.length > 18) {
-        setPayoutError('Enter a valid bank account number (9 to 18 digits).');
-        return;
-      }
-      if (!isValidIfsc(payoutIfsc)) {
-        setPayoutError('Enter a valid 11-character IFSC code.');
-        return;
-      }
-    }
-    if (
-      payoutRzpAcc.trim() &&
-      !/^acc_[A-Za-z0-9]{10,24}$/.test(payoutRzpAcc.trim())
-    ) {
-      setPayoutError('Razorpay Linked Account ID must start with acc_.');
+    if (!isValidUpiVpa(payoutUpi)) {
+      setPayoutError('Enter a valid Cafe UPI ID (VPA), e.g. cafename@okicici or cafename@ybl.');
       return;
     }
 
     setSavingPayout(true);
     try {
       const nextPayout: CafePayoutDetails = {
-        payoutMethod,
+        payoutMethod: 'upi',
         accountHolderName: payoutHolder.trim(),
-        upiId: payoutMethod === 'upi' ? payoutUpi.trim() : undefined,
-        bankAccountNumber:
-          payoutMethod === 'bank' ? payoutBankAcct.replace(/\D/g, '') : undefined,
-        ifscCode:
-          payoutMethod === 'bank' ? payoutIfsc.trim().toUpperCase() : undefined,
-        bankName:
-          payoutMethod === 'bank' && payoutBankName.trim()
-            ? payoutBankName.trim()
-            : undefined,
-        razorpayAccountId: payoutRzpAcc.trim() || undefined,
+        upiId: payoutUpi.trim(),
       };
       await onUpdateCafe({ ...activeCafe, payoutDetails: nextPayout });
       setPayoutSaved(true);
       window.setTimeout(() => setPayoutSaved(false), 2500);
     } catch (err: unknown) {
       setPayoutError(
-        err instanceof Error ? err.message : 'Could not save payout details.'
+        err instanceof Error ? err.message : 'Could not save Cafe UPI settings.'
       );
     } finally {
       setSavingPayout(false);
@@ -676,6 +680,191 @@ export function CafeAdminDashboard({
         </button>
       </div>
 
+      {/* Quick Desk Pass QR / Code Verification Bar */}
+      {(() => {
+        const trimmedQ = passSearchQuery.trim().toLowerCase();
+        const checkInMatch = focusedCheckInId
+          ? cafeBookings.find((b) => b.id === focusedCheckInId) || null
+          : trimmedQ
+            ? cafeBookings.find(
+                (b) =>
+                  b.passCode.toLowerCase() === trimmedQ ||
+                  b.passCode.toLowerCase().includes(trimmedQ) ||
+                  b.gamerName.toLowerCase().includes(trimmedQ) ||
+                  b.paymentId.toLowerCase() === trimmedQ
+              ) || null
+            : null;
+        const checkInDeadline = checkInMatch
+          ? getBookingNoShowDeadline(checkInMatch)
+          : null;
+
+        return (
+          <div className="space-y-3">
+            <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <QrCode className="w-4 h-4 text-[#111827] shrink-0" />
+                <div>
+                  <p className="text-xs font-semibold text-[#111827]">
+                    Front Desk Pass Scanner &amp; Check-In
+                  </p>
+                  <p className="text-[11px] text-[#6B7280]">
+                    Scan gamer&apos;s QR code or enter pass code (e.g. WSD-4821)
+                    to verify seats, snacks &amp; payment
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 sm:w-80">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={passSearchQuery}
+                    onChange={(e) => {
+                      setPassSearchQuery(e.target.value);
+                      if (focusedCheckInId) setFocusedCheckInId(null);
+                    }}
+                    placeholder="Enter pass code or gamer name..."
+                    className="w-full h-10 pl-8 pr-8 bg-white border border-[#E5E7EB] rounded-xl font-mono text-xs text-[#111827] focus:border-[#111827]"
+                  />
+                  {(passSearchQuery || focusedCheckInId) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPassSearchQuery('');
+                        setFocusedCheckInId(null);
+                        onClearCheckIn?.();
+                      }}
+                      aria-label="Clear pass lookup"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center text-[#6B7280] hover:text-[#111827] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {checkInMatch && (
+              <div className="p-5 bg-white border border-[#111827] rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1 min-w-0">
+                  <p className="text-xs text-[#6B7280] tabular-nums">
+                    <span className="font-mono font-bold text-[#111827]">
+                      {checkInMatch.passCode}
+                    </span>
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-semibold text-[#111827]">
+                      {BOOKING_STATUS_LABEL[checkInMatch.bookingStatus]}
+                    </span>
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-mono">{checkInMatch.paymentId}</span>
+                  </p>
+                  <h3 className="text-base font-semibold text-[#111827]">
+                    {checkInMatch.gamerName}{' '}
+                    <span className="font-normal text-xs text-[#6B7280] tabular-nums">
+                      ({checkInMatch.gamerPhone})
+                    </span>
+                  </h3>
+                  <p className="text-xs text-[#374151] font-mono tabular-nums">
+                    Seats: {checkInMatch.seatAssigned} · {checkInMatch.date} at{' '}
+                    {checkInMatch.timeSlot} ({checkInMatch.durationHours}h)
+                  </p>
+                  {checkInMatch.snacks.length > 0 && (
+                    <p className="text-xs text-[#6B7280]">
+                      Snacks:{' '}
+                      {checkInMatch.snacks
+                        .map((s) => `${s.quantity}× ${s.name}`)
+                        .join(', ')}
+                    </p>
+                  )}
+                  <p className="text-xs font-mono text-[#111827] tabular-nums">
+                    {checkInMatch.paymentMode === 'pay_at_cafe'
+                      ? checkInMatch.cafeBalanceSettled
+                        ? `Pay at Cafe: ₹${checkInMatch.balanceDueAtCafe ?? checkInMatch.totalAmount} Paid at Counter`
+                        : `Pay at Cafe: ₹${checkInMatch.balanceDueAtCafe ?? checkInMatch.totalAmount} Due at Counter`
+                      : `Direct UPI ₹${checkInMatch.totalAmount} · ${
+                          checkInMatch.paymentStatus === 'paid'
+                            ? 'Paid (Verified)'
+                            : 'Pending Verification'
+                        }${
+                          checkInMatch.cafePaymentUtr
+                            ? ` · UTR ${checkInMatch.cafePaymentUtr}`
+                            : ''
+                        }`}
+                  </p>
+                  {checkInMatch.bookingStatus === 'confirmed' && checkInDeadline && (
+                    <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
+                      Check-in deadline: {formatDeadlineTime(checkInDeadline)} (
+                      {NO_SHOW_GRACE_MINUTES}-min auto-cancel rule)
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {checkInMatch.paymentMode === 'direct_upi' &&
+                    onUpdatePaymentStatus &&
+                    checkInMatch.paymentStatus !== 'paid' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdatePaymentStatus(checkInMatch.id, 'paid')
+                        }
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#111827] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F8F9FA] cursor-pointer"
+                      >
+                        Verify UPI Paid
+                      </button>
+                    )}
+
+                  {checkInMatch.paymentMode === 'pay_at_cafe' &&
+                    !checkInMatch.cafeBalanceSettled && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleCafeBalanceSettled(checkInMatch.id, true)
+                        }
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#111827] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F8F9FA] cursor-pointer tabular-nums"
+                      >
+                        Mark ₹{checkInMatch.balanceDueAtCafe ?? checkInMatch.totalAmount} Paid
+                      </button>
+                    )}
+
+                  {checkInMatch.bookingStatus === 'confirmed' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          checkInMatch.paymentMode === 'direct_upi' &&
+                          onUpdatePaymentStatus &&
+                          checkInMatch.paymentStatus !== 'paid'
+                        ) {
+                          void onUpdatePaymentStatus(checkInMatch.id, 'paid');
+                        }
+                        void onUpdateBookingStatus(checkInMatch.id, 'checked-in');
+                      }}
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] cursor-pointer"
+                    >
+                      Verify &amp; Check In Gamer
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPassSearchQuery('');
+                      setFocusedCheckInId(null);
+                      onClearCheckIn?.();
+                    }}
+                    className="min-h-[40px] px-3 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#6B7280] hover:text-[#111827] cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Section Segmented Navigation */}
       <div className="flex items-center overflow-x-auto no-scrollbar">
         <div className="inline-flex items-center p-1 bg-[#F8F9FA] border border-[#E5E7EB] rounded-xl">
@@ -695,7 +884,7 @@ export function CafeAdminDashboard({
                     ? `Sales & Wasdo Fee (₹${totalUnpaidWasdoFee})`
                     : 'Sales & Wasdo Fee',
               },
-              { id: 'payouts', label: 'Payouts (UPI / Bank)' },
+              { id: 'payouts', label: 'UPI Settings' },
             ] as const
           ).map((tab) => (
             <button
@@ -745,7 +934,12 @@ export function CafeAdminDashboard({
               </button>
             </div>
           ) : (
-            cafeBookings.map((booking) => (
+            cafeBookings.map((booking) => {
+              const deadline =
+                booking.bookingStatus === 'confirmed'
+                  ? getBookingNoShowDeadline(booking)
+                  : null;
+              return (
               <div
                 key={booking.id}
                 className="p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4"
@@ -782,6 +976,13 @@ export function CafeAdminDashboard({
                     </span>
                   </p>
 
+                  {deadline && (
+                    <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                      Check in by {formatDeadlineTime(deadline)} (auto-cancels
+                      after {NO_SHOW_GRACE_MINUTES}m no-show)
+                    </p>
+                  )}
+
                   {booking.snacks.length > 0 && (
                     <p className="text-xs text-[#6B7280]">
                       In-seat snacks:{' '}
@@ -808,6 +1009,20 @@ export function CafeAdminDashboard({
                         </span>
                       </p>
                     )}
+
+                  {booking.paymentMode !== 'pay_at_cafe' && (
+                    <p className="text-xs text-[#374151] font-mono tabular-nums pt-0.5">
+                      Direct UPI ·{' '}
+                      <span className="font-semibold text-[#111827]">
+                        {booking.paymentStatus === 'paid'
+                          ? 'Paid (Verified)'
+                          : 'Pending Verification'}
+                      </span>
+                      {booking.cafePaymentUtr
+                        ? ` · UTR ${booking.cafePaymentUtr}`
+                        : ''}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 lg:justify-end shrink-0 pt-3 lg:pt-0 border-t lg:border-t-0 border-[#E5E7EB]">
@@ -819,11 +1034,36 @@ export function CafeAdminDashboard({
                       <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
                         {booking.paymentMode === 'pay_at_cafe'
                           ? 'Pay at Cafe'
-                          : 'Paid Online'}{' '}
+                          : 'Direct UPI'}{' '}
                         · ₹{getBookingFeeAmount(booking)} Wasdo fee
                       </p>
                     )}
                   </div>
+
+                  {booking.paymentMode !== 'pay_at_cafe' &&
+                    onUpdatePaymentStatus &&
+                    booking.bookingStatus !== 'cancelled' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdatePaymentStatus(
+                            booking.id,
+                            booking.paymentStatus === 'paid'
+                              ? 'pending_verification'
+                              : 'paid'
+                          )
+                        }
+                        className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                          booking.paymentStatus === 'paid'
+                            ? 'bg-white text-[#111827] border-[#111827]'
+                            : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
+                        }`}
+                      >
+                        {booking.paymentStatus === 'paid'
+                          ? 'UPI Verified ✓'
+                          : 'Verify UPI Paid'}
+                      </button>
+                    )}
 
                   {booking.paymentMode === 'pay_at_cafe' &&
                     (booking.balanceDueAtCafe ?? 0) > 0 && (
@@ -873,7 +1113,8 @@ export function CafeAdminDashboard({
                   })}
                 </div>
               </div>
-            ))
+            );
+            })
           )}
         </section>
       )}
@@ -1544,142 +1785,91 @@ export function CafeAdminDashboard({
         </section>
       )}
 
-      {/* SECTION 5: Cafe Payouts (UPI / Bank Account) */}
+      {/* SECTION 5: Cafe UPI Settings */}
       {activeSection === 'payouts' && (
         <form
           onSubmit={handleSavePayoutDetails}
           className="max-w-2xl p-5 sm:p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-5"
         >
-          <div className="pb-4 border-b border-[#E5E7EB]">
-            <h2 className="text-base font-semibold text-[#111827]">
-              Cafe Payout Account (UPI or Bank)
-            </h2>
-            <p className="text-xs text-[#6B7280] mt-0.5">
-              Gamers pay the booking total + ₹{WASDO_BOOKING_FEE_INR} directly
-              to this account or at your cafe counter. You settle ₹
-              {WASDO_BOOKING_FEE_INR} per booking to Wasdo at the end of the week.
-            </p>
-            {activeCafe.payoutDetails && (
-              <p className="mt-2 text-xs text-[#111827] font-mono">
-                Active destination:{' '}
-                {activeCafe.payoutDetails.payoutMethod === 'upi'
-                  ? `UPI ${activeCafe.payoutDetails.upiId}`
-                  : `Bank ${maskBankAccount(
-                      activeCafe.payoutDetails.bankAccountNumber
-                    )} · ${activeCafe.payoutDetails.ifscCode}`}
+          <div className="pb-4 border-b border-[#E5E7EB] flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-[#111827] inline-flex items-center gap-2">
+                <Smartphone className="w-4 h-4" />
+                <span>Direct Fixed-Amount UPI Settings</span>
+              </h2>
+              <p className="text-xs text-[#6B7280] mt-1 leading-relaxed">
+                Gamers pay the locked booking total + ₹{WASDO_BOOKING_FEE_INR} directly
+                to this UPI ID via <span className="font-mono">upi://pay</span> deep link or dynamic QR code.
+                You settle ₹{WASDO_BOOKING_FEE_INR} per booking to Wasdo at the end of the week.
               </p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                setPayoutMethod('upi');
-                setPayoutError('');
-              }}
-              className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                payoutMethod === 'upi'
-                  ? 'bg-[#111827] text-white border-[#111827]'
-                  : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
-              }`}
-            >
-              <Smartphone className="w-4 h-4" />
-              <span>Cafe UPI</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setPayoutMethod('bank');
-                setPayoutError('');
-              }}
-              className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                payoutMethod === 'bank'
-                  ? 'bg-[#111827] text-white border-[#111827]'
-                  : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
-              }`}
-            >
-              <Building2 className="w-4 h-4" />
-              <span>Bank Account</span>
-            </button>
+              {activeCafe.payoutDetails?.upiId && (
+                <p className="mt-2 text-xs text-[#111827] font-mono">
+                  Active VPA: {activeCafe.payoutDetails.upiId} ({activeCafe.payoutDetails.accountHolderName})
+                </p>
+              )}
+            </div>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-[#374151] mb-1">
-              Account Holder / Cafe Legal Name *
+              Payee Name (shown in GPay / PhonePe / Paytm) *
             </label>
             <input
               type="text"
               value={payoutHolder}
-              onChange={(e) => setPayoutHolder(e.target.value)}
+              onChange={(e) => {
+                setPayoutHolder(e.target.value);
+                if (payoutError) setPayoutError('');
+              }}
+              placeholder="e.g. Yuri's Yard Esports"
               className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
             />
           </div>
 
-          {payoutMethod === 'upi' ? (
-            <div>
-              <label className="block text-xs font-medium text-[#374151] mb-1">
-                Cafe UPI ID or 10-Digit UPI Mobile Number *
-              </label>
-              <input
-                type="text"
-                value={payoutUpi}
-                onChange={(e) => setPayoutUpi(e.target.value)}
-                placeholder="e.g. yourcafe@okaxis or 9876543210"
-                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
-              />
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1">
-                  Bank Account Number *
-                </label>
-                <input
-                  type="text"
-                  value={payoutBankAcct}
-                  onChange={(e) => setPayoutBankAcct(e.target.value)}
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[#374151] mb-1">
-                  IFSC Code *
-                </label>
-                <input
-                  type="text"
-                  value={payoutIfsc}
-                  onChange={(e) => setPayoutIfsc(e.target.value.toUpperCase())}
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] uppercase"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-[#374151] mb-1">
-                  Bank Name (optional)
-                </label>
-                <input
-                  type="text"
-                  value={payoutBankName}
-                  onChange={(e) => setPayoutBankName(e.target.value)}
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                />
-              </div>
-            </div>
-          )}
-
           <div>
-            <label className="block text-xs font-medium text-[#374151] mb-1">
-              Razorpay Route Linked Account ID (optional)
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-medium text-[#374151]">
+                Cafe UPI ID (VPA) *
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setPayoutUpi(buildSampleCafeUpiId(activeCafe.name));
+                  if (payoutError) setPayoutError('');
+                }}
+                className="text-[11px] font-medium text-[#111827] underline hover:no-underline cursor-pointer"
+              >
+                Fill sample VPA
+              </button>
+            </div>
             <input
               type="text"
-              value={payoutRzpAcc}
-              onChange={(e) => setPayoutRzpAcc(e.target.value)}
-              placeholder="acc_... (enables automatic split transfers when Razorpay is active)"
-              className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-xs sm:text-sm text-[#111827] focus:border-[#111827]"
+              value={payoutUpi}
+              onChange={(e) => {
+                setPayoutUpi(e.target.value);
+                if (payoutError) setPayoutError('');
+              }}
+              placeholder="e.g. cafename@okicici or cafename@ybl"
+              className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
             />
           </div>
+
+          {isValidUpiVpa(payoutUpi) && (
+            <div className="p-3.5 bg-white border border-[#E5E7EB] rounded-xl space-y-1">
+              <p className="text-[11px] font-medium text-[#6B7280]">
+                Sample NPCI Locked-Amount Link (₹250.00 preview, omits mam):
+              </p>
+              <p className="font-mono text-[11px] text-[#111827] break-all">
+                {buildUpiDeepLink({
+                  upiTarget: payoutUpi,
+                  payeeName: payoutHolder || activeCafe.name,
+                  amountInr: 250,
+                  transactionRef: 'WSDTEST01',
+                  note: `${activeCafe.name} Sample Booking`,
+                })}
+              </p>
+            </div>
+          )}
 
           {payoutError && (
             <p role="alert" className="text-xs font-medium text-[#B91C1C]">
@@ -1701,7 +1891,7 @@ export function CafeAdminDashboard({
               disabled={savingPayout}
               className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] cursor-pointer disabled:opacity-60"
             >
-              {savingPayout ? 'Saving...' : 'Save Payout Details'}
+              {savingPayout ? 'Saving...' : 'Save UPI Settings'}
             </button>
           </div>
         </form>

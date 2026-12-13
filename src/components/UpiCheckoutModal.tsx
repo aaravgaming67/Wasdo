@@ -1,0 +1,354 @@
+import { useEffect, useMemo, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Lock,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import type { BookingPaymentStatus, PaymentMethodType } from '../types/wasdo';
+import type { PendingBookingDraft } from './CafeDetailBooking';
+import {
+  buildSampleCafeUpiId,
+  buildUpiDeepLink,
+  generateUniqueBookingRef,
+  normalizeUpiVpa,
+} from '../lib/payments';
+
+export interface CompletedPaymentResult {
+  paymentId: string;
+  paymentMode: 'direct_upi' | 'pay_at_cafe';
+  paymentMethod: PaymentMethodType;
+  paymentStatus: BookingPaymentStatus;
+  paymentDetail: string;
+  amountPaidNow: number;
+  balanceDueAtCafe: number;
+  cafePaymentUtr?: string;
+}
+
+interface UpiCheckoutModalProps {
+  draft: PendingBookingDraft;
+  onClose: () => void;
+  onPaymentSuccess: (result: CompletedPaymentResult) => Promise<void> | void;
+}
+
+export function UpiCheckoutModal({
+  draft,
+  onClose,
+  onPaymentSuccess,
+}: UpiCheckoutModalProps) {
+  const payout = draft.cafe.payoutDetails;
+  const cafeUpiId = useMemo(
+    () =>
+      normalizeUpiVpa(
+        payout?.upiId?.trim() || buildSampleCafeUpiId(draft.cafe.name)
+      ),
+    [payout?.upiId, draft.cafe.name]
+  );
+  const payeeName = payout?.accountHolderName?.trim() || draft.cafe.name;
+  const bookingRef = useMemo(() => generateUniqueBookingRef('WSD'), []);
+  const seatSummary = draft.selectedSeats.join(', ');
+
+  const exactAmountStr = useMemo(
+    () => Math.max(1, Number(draft.totalAmount)).toFixed(2),
+    [draft.totalAmount]
+  );
+
+  const upiDeepLink = useMemo(
+    () =>
+      buildUpiDeepLink({
+        upiTarget: cafeUpiId,
+        payeeName,
+        amountInr: draft.totalAmount,
+        transactionRef: bookingRef,
+        note: `Wasdo ${draft.cafe.name} ${seatSummary} ${draft.date}`,
+      }),
+    [cafeUpiId, payeeName, draft.totalAmount, bookingRef, draft.cafe.name, seatSummary, draft.date]
+  );
+
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [qrError, setQrError] = useState(false);
+  const [utrInput, setUtrInput] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [desktopUpiHint, setDesktopUpiHint] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setQrError(false);
+    QRCode.toDataURL(upiDeepLink, {
+      width: 240,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#111827',
+        light: '#FFFFFF',
+      },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrError(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [upiDeepLink]);
+
+  const handleCopyPaymentLink = async () => {
+    try {
+      await navigator.clipboard.writeText(upiDeepLink);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setError('Clipboard permission blocked. Scan the QR code or use the UPI button above.');
+    }
+  };
+
+  const handleUpiLinkClick = () => {
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (!isMobile) {
+      setDesktopUpiHint(
+        'On a laptop or desktop, scan the QR code below using GPay, PhonePe, Paytm, or BHIM on your phone.'
+      );
+    } else {
+      setDesktopUpiHint(null);
+    }
+  };
+
+  const handleConfirmPaid = async () => {
+    const cleanedUtr = utrInput.trim();
+    if (cleanedUtr && !/^[A-Za-z0-9]{6,32}$/.test(cleanedUtr)) {
+      setError('Enter a valid UTR / UPI Reference ID (6–32 alphanumeric characters) or leave it blank.');
+      return;
+    }
+
+    setError('');
+    setSubmitting(true);
+    try {
+      await onPaymentSuccess({
+        paymentId: bookingRef,
+        paymentMode: 'direct_upi',
+        paymentMethod: 'upi',
+        paymentStatus: 'pending_verification',
+        paymentDetail: `Direct Fixed-Amount UPI to ${draft.cafe.name} (${cafeUpiId})`,
+        amountPaidNow: draft.totalAmount,
+        balanceDueAtCafe: 0,
+        cafePaymentUtr: cleanedUtr || undefined,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="wasdo-upi-checkout-title"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
+      <div className="w-full sm:max-w-lg bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-2xl overflow-hidden max-h-[94vh] flex flex-col">
+        {/* Top White Minimalist Header */}
+        <div className="px-5 py-4 bg-white border-b border-[#E5E7EB] flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs text-[#6B7280] truncate">
+              Direct Fixed-Amount UPI Checkout
+            </p>
+            <h2
+              id="wasdo-upi-checkout-title"
+              className="text-base sm:text-lg font-bold tracking-tight text-[#111827] truncate"
+            >
+              {draft.cafe.name}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            aria-label="Close UPI checkout"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#111827] hover:bg-[#F8F9FA] transition-colors cursor-pointer shrink-0 disabled:opacity-40"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Checkout Body */}
+        <div className="p-5 space-y-5 overflow-y-auto bg-white">
+          {/* Locked Amount Read-Only Badge + Cafe, UPI ID & Ref Summary */}
+          <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E5E7EB]">
+              <div>
+                <p className="text-xs text-[#6B7280]">Total Payable</p>
+                <p className="text-xs text-[#374151] mt-0.5 tabular-nums">
+                  ₹{draft.cafePayoutAmount} stations/snacks + ₹{draft.platformFee} Wasdo fee
+                </p>
+              </div>
+              <div
+                aria-label={`Locked payment amount ₹${exactAmountStr}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#111827] text-[#111827] font-mono text-base font-bold tabular-nums select-none shrink-0"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>₹{exactAmountStr} Locked</span>
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
+              <div>
+                <dt className="text-[#6B7280]">Cafe / Payee Name</dt>
+                <dd className="mt-0.5 font-semibold text-[#111827] truncate">
+                  {draft.cafe.name}
+                  {payeeName !== draft.cafe.name ? ` (${payeeName})` : ''}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[#6B7280]">Cafe UPI ID (VPA)</dt>
+                <dd className="mt-0.5 font-mono font-semibold text-[#111827] truncate">
+                  {cafeUpiId}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[#6B7280]">Booking Reference (tr)</dt>
+                <dd className="mt-0.5 font-mono font-semibold text-[#111827] tabular-nums">
+                  {bookingRef}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[#6B7280]">Stations &amp; Slot</dt>
+                <dd className="mt-0.5 font-mono text-[#111827] truncate tabular-nums">
+                  {seatSummary} · {draft.durationHours}h ({draft.timeSlot})
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          {/* Primary Mobile Deep-Link CTA + Copy Link */}
+          <div className="space-y-2.5">
+            <a
+              href={upiDeepLink}
+              target="_top"
+              onClick={handleUpiLinkClick}
+              className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 tabular-nums"
+            >
+              <ExternalLink className="w-4 h-4 shrink-0" />
+              <span>Pay ₹{exactAmountStr} via UPI App</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={handleCopyPaymentLink}
+              className="w-full min-h-[42px] px-4 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs sm:text-sm font-medium text-[#111827] hover:border-[#111827] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>Payment Link Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-4 h-4 shrink-0" />
+                  <span>Copy Payment Link</span>
+                </>
+              )}
+            </button>
+
+            {desktopUpiHint && (
+              <p className="text-xs text-[#374151] bg-[#F8F9FA] border border-[#E5E7EB] rounded-xl p-3 leading-relaxed">
+                {desktopUpiHint}
+              </p>
+            )}
+          </div>
+
+          {/* Scannable Dynamic UPI QR Code */}
+          <div className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl flex flex-col sm:flex-row items-center gap-4">
+            <div className="p-2.5 bg-white border border-[#E5E7EB] rounded-xl shrink-0">
+              {qrDataUrl && !qrError ? (
+                <img
+                  src={qrDataUrl}
+                  alt={`UPI QR code to pay ₹${exactAmountStr} to ${draft.cafe.name}`}
+                  className="w-36 h-36 block"
+                />
+              ) : (
+                <div className="w-36 h-36 flex items-center justify-center text-xs text-[#6B7280] text-center px-2">
+                  {qrError ? 'QR unavailable — use Copy Payment Link' : 'Generating QR...'}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5 text-center sm:text-left">
+              <p className="text-sm font-semibold text-[#111827] inline-flex items-center gap-1.5">
+                <Smartphone className="w-4 h-4 text-[#4B5563]" aria-hidden="true" />
+                <span>Scan with any UPI App</span>
+              </p>
+              <p className="text-xs text-[#4B5563] leading-relaxed">
+                On desktop or laptop, scan with Google Pay, PhonePe, Paytm, or
+                BHIM. Amount is locked to{' '}
+                <strong className="font-mono text-[#111827] tabular-nums">
+                  ₹{exactAmountStr}
+                </strong>{' '}
+                automatically.
+              </p>
+              <p className="text-[11px] font-mono text-[#6B7280] break-all">
+                Ref: {bookingRef}
+              </p>
+            </div>
+          </div>
+
+          {/* Optional UTR Input */}
+          <div>
+            <label
+              htmlFor="upi-utr-input"
+              className="block text-xs font-medium text-[#374151] mb-1"
+            >
+              UPI Transaction / UTR ID (Optional)
+            </label>
+            <input
+              id="upi-utr-input"
+              type="text"
+              value={utrInput}
+              onChange={(e) => {
+                setUtrInput(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder="Optional: 12-digit UTR for instant counter check"
+              className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
+            />
+          </div>
+
+          {error && (
+            <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+              {error}
+            </p>
+          )}
+        </div>
+
+        {/* Footer Confirm Action */}
+        <div className="p-5 border-t border-[#E5E7EB] bg-[#F8F9FA] space-y-2">
+          <button
+            type="button"
+            onClick={handleConfirmPaid}
+            disabled={submitting}
+            className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] active:scale-[0.99] transition-all cursor-pointer disabled:opacity-60 tabular-nums"
+          >
+            {submitting
+              ? 'Locking Seats & Issuing Pass...'
+              : 'I Have Paid — Confirm Booking'}
+          </button>
+
+          <p className="text-[11px] text-[#6B7280] text-center tabular-nums">
+            Marks booking Pending Verification, locks seats ({seatSummary}) on
+            the floor map, and issues your Wasdo pass.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

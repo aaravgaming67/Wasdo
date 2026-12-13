@@ -27,8 +27,10 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import { buildSampleCafeUpiId, normalizeUpiVpa } from '../lib/payments';
 import type {
   Booking,
+  BookingPaymentStatus,
   BookingStatus,
   Cafe,
   CafeReview,
@@ -283,10 +285,12 @@ export async function updateUserProfile(
 function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
   const pcSpecsRaw = (raw.pcSpecs || {}) as Record<string, unknown>;
   const payoutRaw = (raw.payoutDetails || {}) as Record<string, unknown>;
+  const cafeName = typeof raw.name === 'string' ? raw.name : 'Gaming Cafe';
+  const rawUpi = typeof payoutRaw.upiId === 'string' ? payoutRaw.upiId.trim() : '';
 
   return {
     id: typeof raw.id === 'string' ? raw.id : docId,
-    name: typeof raw.name === 'string' ? raw.name : 'Gaming Cafe',
+    name: cafeName,
     city: typeof raw.city === 'string' ? raw.city : '',
     area: typeof raw.area === 'string' ? raw.area : '',
     address: typeof raw.address === 'string' ? raw.address : '',
@@ -308,24 +312,13 @@ function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
     consoles: Array.isArray(raw.consoles) ? (raw.consoles as Cafe['consoles']) : [],
     snacks: Array.isArray(raw.snacks) ? (raw.snacks as Cafe['snacks']) : [],
     payoutDetails: {
-      payoutMethod: payoutRaw.payoutMethod === 'bank' ? 'bank' : 'upi',
+      payoutMethod: 'upi',
       accountHolderName:
-        typeof payoutRaw.accountHolderName === 'string'
+        typeof payoutRaw.accountHolderName === 'string' &&
+        payoutRaw.accountHolderName.trim()
           ? payoutRaw.accountHolderName
-          : '',
-      upiId: typeof payoutRaw.upiId === 'string' ? payoutRaw.upiId : undefined,
-      bankAccountNumber:
-        typeof payoutRaw.bankAccountNumber === 'string'
-          ? payoutRaw.bankAccountNumber
-          : undefined,
-      ifscCode:
-        typeof payoutRaw.ifscCode === 'string' ? payoutRaw.ifscCode : undefined,
-      bankName:
-        typeof payoutRaw.bankName === 'string' ? payoutRaw.bankName : undefined,
-      razorpayAccountId:
-        typeof payoutRaw.razorpayAccountId === 'string'
-          ? payoutRaw.razorpayAccountId
-          : undefined,
+          : cafeName,
+      upiId: rawUpi ? normalizeUpiVpa(rawUpi) : buildSampleCafeUpiId(cafeName),
     },
     imageUrl: typeof raw.imageUrl === 'string' ? raw.imageUrl : undefined,
     ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : '',
@@ -346,26 +339,15 @@ function sanitizeCafeMutableFields(cafe: Cafe): Record<string, unknown> {
     pcCount: Math.max(1, Math.min(500, Math.round(Number(cafe.pcSpecs.pcCount) || 1))),
   });
 
+  const normalizedUpi = normalizeUpiVpa(
+    cafe.payoutDetails.upiId || buildSampleCafeUpiId(cafe.name)
+  );
   const payoutDetails = stripUndefinedFields({
-    payoutMethod: cafe.payoutDetails.payoutMethod === 'bank' ? 'bank' : 'upi',
+    payoutMethod: 'upi',
     accountHolderName:
       clampString(cafe.payoutDetails.accountHolderName, 120) ||
       clampString(cafe.name, 120),
-    upiId: cafe.payoutDetails.upiId
-      ? clampString(cafe.payoutDetails.upiId, 100)
-      : undefined,
-    bankAccountNumber: cafe.payoutDetails.bankAccountNumber
-      ? clampString(cafe.payoutDetails.bankAccountNumber, 32)
-      : undefined,
-    ifscCode: cafe.payoutDetails.ifscCode
-      ? clampString(cafe.payoutDetails.ifscCode, 20)
-      : undefined,
-    bankName: cafe.payoutDetails.bankName
-      ? clampString(cafe.payoutDetails.bankName, 100)
-      : undefined,
-    razorpayAccountId: cafe.payoutDetails.razorpayAccountId
-      ? clampString(cafe.payoutDetails.razorpayAccountId, 40)
-      : undefined,
+    upiId: clampString(normalizedUpi, 100),
   });
 
   const consoles = (cafe.consoles || []).slice(0, 20).map((c) => ({
@@ -563,14 +545,15 @@ function mapDocToBooking(docId: string, raw: Record<string, unknown>): Booking {
       typeof raw.platformFeeUtr === 'string' ? raw.platformFeeUtr : undefined,
     cafePaymentUtr:
       typeof raw.cafePaymentUtr === 'string' ? raw.cafePaymentUtr : undefined,
-    paymentMode:
-      raw.paymentMode === 'razorpay_split' || raw.paymentMode === 'pay_at_cafe'
-        ? raw.paymentMode
-        : 'direct_upi',
+    paymentStatus:
+      raw.paymentStatus === 'paid' ||
+      raw.paymentStatus === 'pay_at_cafe' ||
+      raw.paymentStatus === 'pending_verification'
+        ? raw.paymentStatus
+        : undefined,
+    paymentMode: raw.paymentMode === 'pay_at_cafe' ? 'pay_at_cafe' : 'direct_upi',
     paymentMethod:
-      raw.paymentMethod === 'card' ||
-      raw.paymentMethod === 'wallet' ||
-      raw.paymentMethod === 'razorpay'
+      raw.paymentMethod === 'card' || raw.paymentMethod === 'wallet'
         ? raw.paymentMethod
         : 'upi',
     paymentDetail: typeof raw.paymentDetail === 'string' ? raw.paymentDetail : '',
@@ -800,16 +783,17 @@ export async function createBooking(
     amountPaidNow: Math.max(5, Math.round(booking.amountPaidNow || 5)),
     balanceDueAtCafe: Math.max(0, Math.round(booking.balanceDueAtCafe || 0)),
     cafeBalanceSettled: Boolean(booking.cafeBalanceSettled),
-    paymentId: clampString(booking.paymentId, 120) || `pay_${Date.now()}`,
+    paymentId: clampString(booking.paymentId, 120) || `WSD${Date.now()}`,
     platformFeeUtr: booking.platformFeeUtr
       ? clampString(booking.platformFeeUtr, 64)
       : undefined,
     cafePaymentUtr: booking.cafePaymentUtr
       ? clampString(booking.cafePaymentUtr, 64)
       : undefined,
+    paymentStatus: booking.paymentStatus,
     paymentMode: booking.paymentMode,
     paymentMethod: booking.paymentMethod,
-    paymentDetail: clampString(booking.paymentDetail, 200) || 'UPI Payment',
+    paymentDetail: clampString(booking.paymentDetail, 200) || 'Direct UPI Payment',
     bookingStatus: 'confirmed',
     snackStatus: booking.snackStatus,
     createdAt: serverTimestamp(),
@@ -896,6 +880,20 @@ export async function updateCafeBalanceSettled(
   try {
     await updateDoc(doc(db, 'bookings', bookingId), {
       cafeBalanceSettled,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `bookings/${bookingId}`);
+  }
+}
+
+export async function updateBookingPaymentStatus(
+  bookingId: string,
+  paymentStatus: BookingPaymentStatus
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'bookings', bookingId), {
+      paymentStatus,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

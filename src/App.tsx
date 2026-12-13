@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppTab,
   Booking,
+  BookingPaymentStatus,
   BookingStatus,
   Cafe,
   CafeReview,
@@ -24,6 +25,7 @@ import {
   subscribeListedCafes,
   subscribeOwnerWeeklySettlements,
   subscribeUserBookings,
+  updateBookingPaymentStatus,
   updateBookingStatus,
   updateCafeBalanceSettled,
   updateCafeInCloud,
@@ -40,9 +42,9 @@ import {
   type PendingBookingDraft,
 } from './components/CafeDetailBooking';
 import {
-  RazorpayModal,
+  UpiCheckoutModal,
   type CompletedPaymentResult,
-} from './components/RazorpayModal';
+} from './components/UpiCheckoutModal';
 import { BookingPassModal } from './components/BookingPassModal';
 import { MyPassesView } from './components/MyPassesView';
 import { ProfileView } from './components/ProfileView';
@@ -52,6 +54,7 @@ import { PlatformLedgerView } from './components/PlatformLedgerView';
 import { Toast } from './components/Toast';
 import { getAllCafeLoyaltyCards } from './lib/loyalty';
 import { isPlatformAdminEmail } from './lib/payments';
+import { isBookingNoShowExpired } from './lib/weeks';
 
 function generatePassCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
@@ -78,9 +81,24 @@ export default function App() {
   );
   const [activePassModal, setActivePassModal] = useState<Booking | null>(null);
   const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
+  const [scannedCheckIn, setScannedCheckIn] = useState<{
+    bookingId?: string;
+    passCode?: string;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const checkinId = params.get('checkin')?.trim() || '';
+    const pass = params.get('pass')?.trim() || '';
+    if (!checkinId && !pass) return null;
+    return {
+      bookingId: checkinId || undefined,
+      passCode: pass || undefined,
+    };
+  });
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const autoCancelledIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -197,6 +215,60 @@ export default function App() {
 
     return () => unsubLocks();
   }, [authReady, currentUid, selectedCafeId]);
+
+  // 4. Open scanned QR check-in target cleanly once signed in
+  useEffect(() => {
+    if (!authReady || !currentUser || !scannedCheckIn) return;
+    if (typeof window !== 'undefined' && window.location.search.includes('checkin=')) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    if (currentUser.role === 'owner') {
+      setActiveTab('partner');
+      return;
+    }
+
+    const matched = bookings.find(
+      (b) =>
+        (scannedCheckIn.bookingId && b.id === scannedCheckIn.bookingId) ||
+        (scannedCheckIn.passCode &&
+          b.passCode.toUpperCase() === scannedCheckIn.passCode.toUpperCase())
+    );
+    if (matched) {
+      setActivePassModal(matched);
+      setScannedCheckIn(null);
+    }
+  }, [authReady, currentUser, scannedCheckIn, bookings]);
+
+  // 5. Auto-cancel confirmed bookings if gamer doesn't check in within 15 minutes of slot start
+  useEffect(() => {
+    if (!authReady || !currentUid) return;
+
+    const enforceNoShowCancellations = () => {
+      const now = Date.now();
+      for (const b of bookings) {
+        if (b.bookingStatus !== 'confirmed') continue;
+        if (b.gamerId !== currentUid && b.cafeOwnerId !== currentUid) continue;
+        if (autoCancelledIdsRef.current.has(b.id)) continue;
+        if (!isBookingNoShowExpired(b, now)) continue;
+
+        autoCancelledIdsRef.current.add(b.id);
+        void updateBookingStatus(b.id, b.cafeId, 'cancelled')
+          .then(() => {
+            showToast(
+              `Pass ${b.passCode} auto-cancelled (15-min no-show) — seats released.`
+            );
+          })
+          .catch(() => {
+            autoCancelledIdsRef.current.delete(b.id);
+          });
+      }
+    };
+
+    enforceNoShowCancellations();
+    const timer = window.setInterval(enforceNoShowCancellations, 20000);
+    return () => window.clearInterval(timer);
+  }, [authReady, currentUid, bookings, showToast]);
 
   const ownerCafes = useMemo(() => {
     if (!currentUser || currentUser.role !== 'owner') return [];
@@ -334,8 +406,8 @@ export default function App() {
       cafeBalanceSettled: payment.balanceDueAtCafe === 0,
       paymentId: payment.paymentId,
       paymentMode: payment.paymentMode,
+      paymentStatus: payment.paymentStatus,
       cafePaymentUtr: payment.cafePaymentUtr,
-      platformFeeUtr: payment.platformFeeUtr,
       paymentMethod: payment.paymentMethod,
       paymentDetail: payment.paymentDetail,
       bookingStatus: 'confirmed',
@@ -363,6 +435,7 @@ export default function App() {
       paymentId: `CAFE-${Date.now().toString().slice(-8)}`,
       paymentMode: 'pay_at_cafe',
       paymentMethod: 'upi',
+      paymentStatus: 'pay_at_cafe',
       paymentDetail: `Pay ₹${draft.totalAmount} at ${draft.cafe.name} Counter`,
       amountPaidNow: draft.platformFee,
       balanceDueAtCafe: draft.totalAmount,
@@ -478,6 +551,22 @@ export default function App() {
     }
   };
 
+  const handleUpdatePaymentStatus = async (
+    bookingId: string,
+    paymentStatus: BookingPaymentStatus
+  ) => {
+    try {
+      await updateBookingPaymentStatus(bookingId, paymentStatus);
+      showToast(
+        paymentStatus === 'paid'
+          ? 'UPI payment verified as Paid.'
+          : 'Payment marked Pending Verification.'
+      );
+    } catch {
+      showToast('Could not update payment verification status.');
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-white flex items-center justify-center p-6">
@@ -553,11 +642,15 @@ export default function App() {
             bookings={bookings}
             reviews={reviews}
             weeklySettlements={ownerSettlements}
+            initialCheckInBookingId={scannedCheckIn?.bookingId || null}
+            initialCheckInPassCode={scannedCheckIn?.passCode || null}
+            onClearCheckIn={() => setScannedCheckIn(null)}
             onRegisterAnotherCafe={() => setShowOnboardingWizard(true)}
             onOpenProfileEditor={() => handleSelectTab('profile')}
             onUpdateBookingStatus={handleUpdateBookingStatus}
             onUpdateSnackStatus={handleUpdateSnackStatus}
             onToggleCafeBalanceSettled={handleToggleCafeBalanceSettled}
+            onUpdatePaymentStatus={handleUpdatePaymentStatus}
             onUpdateCafe={handleCafeUpdated}
             onDeleteCafe={handleDeleteCafe}
             onSubmitWeeklySettlement={handleSubmitWeeklySettlement}
@@ -642,9 +735,9 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Checkout Modal */}
+      {/* Direct Fixed-Amount UPI Checkout Modal */}
       {pendingDraft && (
-        <RazorpayModal
+        <UpiCheckoutModal
           draft={pendingDraft}
           onClose={() => setPendingDraft(null)}
           onPaymentSuccess={handlePaymentSuccess}
