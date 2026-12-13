@@ -85,7 +85,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'name', 'city', 'area', 'address', 'openHours', 'description',
           'hourlyPcPrice', 'pcSpecs', 'hasConsoles', 'consoles', 'snacks',
-          'payoutDetails', 'imageUrl', 'ownerId', 'isListed', 'createdAt', 'updatedAt'
+          'payoutDetails', 'imageUrl', 'galleryImages', 'specsProofImageUrl',
+          'specsVerified', 'ownerId', 'isListed', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -103,6 +104,9 @@ service cloud.firestore {
         (data.snacks.size() == 0 || data.snacks[0] is map) &&
         isValidPayoutDetails(data.payoutDetails) &&
         (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 250000)) &&
+        (!('galleryImages' in data) || (data.galleryImages is list && data.galleryImages.size() <= 6 && (data.galleryImages.size() == 0 || data.galleryImages[0] is string))) &&
+        (!('specsProofImageUrl' in data) || (data.specsProofImageUrl is string && data.specsProofImageUrl.size() <= 250000)) &&
+        (!('specsVerified' in data) || data.specsVerified is bool) &&
         isValidId(data.ownerId) &&
         data.isListed is bool &&
         data.createdAt is timestamp &&
@@ -302,7 +306,8 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'city', 'area', 'address', 'openHours', 'description',
           'hourlyPcPrice', 'pcSpecs', 'hasConsoles', 'consoles', 'snacks',
-          'payoutDetails', 'imageUrl', 'isListed', 'updatedAt'
+          'payoutDetails', 'imageUrl', 'galleryImages', 'specsProofImageUrl',
+          'specsVerified', 'isListed', 'updatedAt'
         ]);
 
       allow delete: if isVerified() &&

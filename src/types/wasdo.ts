@@ -66,6 +66,8 @@ export interface Cafe {
   payoutDetails: CafePayoutDetails;
   imageUrl?: string;
   galleryImages?: string[];
+  specsProofImageUrl?: string;
+  specsVerified?: boolean;
   ownerId: string;
   ownerEmail?: string;
   isListed?: boolean;

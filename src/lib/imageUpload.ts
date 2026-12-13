@@ -5,9 +5,9 @@
  */
 export async function readUploadedImage(
   file: File,
-  maxWidth = 720,
-  quality = 0.68,
-  maxChars = 160_000
+  maxWidth = 800,
+  quality = 0.7,
+  maxChars = 95_000
 ): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Please choose a valid image file (JPG, PNG, or WebP).');

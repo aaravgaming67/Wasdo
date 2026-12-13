@@ -111,6 +111,16 @@
           "type": "string",
           "maxLength": 250000
         },
+        "galleryImages": {
+          "type": "array"
+        },
+        "specsProofImageUrl": {
+          "type": "string",
+          "maxLength": 250000
+        },
+        "specsVerified": {
+          "type": "boolean"
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,

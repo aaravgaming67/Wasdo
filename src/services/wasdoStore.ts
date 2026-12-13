@@ -321,6 +321,16 @@ function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
       upiId: rawUpi ? normalizeUpiVpa(rawUpi) : buildSampleCafeUpiId(cafeName),
     },
     imageUrl: typeof raw.imageUrl === 'string' ? raw.imageUrl : undefined,
+    galleryImages: Array.isArray(raw.galleryImages)
+      ? raw.galleryImages
+          .filter((img): img is string => typeof img === 'string' && img.length > 0)
+          .slice(0, 6)
+      : undefined,
+    specsProofImageUrl:
+      typeof raw.specsProofImageUrl === 'string'
+        ? raw.specsProofImageUrl
+        : undefined,
+    specsVerified: Boolean(raw.specsVerified || raw.specsProofImageUrl),
     ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : '',
     isListed: raw.isListed !== false,
     createdAt: timestampToIso(raw.createdAt),
@@ -371,6 +381,18 @@ function sanitizeCafeMutableFields(cafe: Cafe): Record<string, unknown> {
   const safeImageUrl =
     cafe.imageUrl && cafe.imageUrl.length <= 250000 ? cafe.imageUrl : undefined;
 
+  const safeGalleryImages = (cafe.galleryImages || [])
+    .filter(
+      (img): img is string =>
+        typeof img === 'string' && img.length > 0 && img.length <= 150000
+    )
+    .slice(0, 6);
+
+  const safeSpecsProofUrl =
+    cafe.specsProofImageUrl && cafe.specsProofImageUrl.length <= 250000
+      ? cafe.specsProofImageUrl
+      : undefined;
+
   return stripUndefinedFields({
     name: clampString(cafe.name, 120),
     city: clampString(cafe.city, 80),
@@ -385,6 +407,9 @@ function sanitizeCafeMutableFields(cafe: Cafe): Record<string, unknown> {
     snacks,
     payoutDetails,
     imageUrl: safeImageUrl,
+    galleryImages: safeGalleryImages,
+    specsProofImageUrl: safeSpecsProofUrl,
+    specsVerified: Boolean(safeSpecsProofUrl || cafe.specsVerified),
     isListed: true,
   });
 }

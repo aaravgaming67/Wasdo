@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   Gamepad2,
   Gift,
   Minus,
   Monitor,
   Plus,
+  ShieldCheck,
   Star,
   UtensilsCrossed,
 } from 'lucide-react';
@@ -133,7 +136,9 @@ export function CafeDetailBooking({
   const canPayOnline = true;
 
   const [step, setStep] = useState<'seats' | 'snacks'>('seats');
-  const [activePhoto, setActivePhoto] = useState<string>(cafe.imageUrl || '');
+  const [activePhotoIndex, setActivePhotoIndex] = useState<number>(0);
+  const [showSpecsProof, setShowSpecsProof] = useState(false);
+  const galleryStripRef = useRef<HTMLDivElement | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(upcomingDays[0].iso);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>('06:00 PM');
   const [durationHours, setDurationHours] = useState<number>(2);
@@ -194,6 +199,29 @@ export function CafeDetailBooking({
     }
     return list;
   }, [cafe.imageUrl, cafe.galleryImages]);
+
+  useEffect(() => {
+    setActivePhotoIndex(0);
+    setShowSpecsProof(false);
+  }, [cafe.id]);
+
+  const safePhotoIndex =
+    allPhotos.length > 0 ? Math.min(activePhotoIndex, allPhotos.length - 1) : 0;
+  const currentMainPhoto = allPhotos[safePhotoIndex] || cafe.imageUrl || '';
+
+  const selectPhotoIndex = (nextIdx: number) => {
+    if (allPhotos.length === 0) return;
+    const bounded = (nextIdx + allPhotos.length) % allPhotos.length;
+    setActivePhotoIndex(bounded);
+    const strip = galleryStripRef.current;
+    if (strip && strip.children[bounded]) {
+      (strip.children[bounded] as HTMLElement).scrollIntoView({
+        behavior: 'smooth',
+        inline: 'nearest',
+        block: 'nearest',
+      });
+    }
+  };
 
   // Build PC Zone stations (cap floor map visually cleanly up to 36 while showing full count)
   const pcStations: FloorStation[] = useMemo(() => {
@@ -538,28 +566,56 @@ export function CafeDetailBooking({
       {/* Cafe Header & Photo Gallery (Compact in step 2, full in step 1) */}
       {step === 'seats' && (
         <section className="mt-3 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start pb-7 border-b border-[#E5E7EB]">
-          {/* Photo & Optional Gallery Strip */}
+          {/* Cover Photo & Horizontal Swipeable/Clickable Gallery */}
           <div className="lg:col-span-6 space-y-2.5">
-            <div className="rounded-2xl overflow-hidden border border-[#E5E7EB]">
+            <div className="relative rounded-2xl overflow-hidden border border-[#E5E7EB]">
               <CafeImage
-                src={activePhoto || cafe.imageUrl}
-                alt={`${cafe.name} interior`}
+                src={currentMainPhoto}
+                alt={`${cafe.name} interior photo ${safePhotoIndex + 1}`}
                 cafeName={cafe.name}
                 location={`${cafe.area}, ${cafe.city}`}
                 className="w-full aspect-[16/10]"
               />
+
+              {allPhotos.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => selectPhotoIndex(safePhotoIndex - 1)}
+                    aria-label="Previous cafe photo"
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg bg-white/95 border border-[#E5E7EB] text-[#111827] hover:border-[#111827] flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectPhotoIndex(safePhotoIndex + 1)}
+                    aria-label="Next cafe photo"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg bg-white/95 border border-[#E5E7EB] text-[#111827] hover:border-[#111827] flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-md bg-white/95 border border-[#E5E7EB] font-mono text-[11px] font-semibold text-[#111827] tabular-nums">
+                    {safePhotoIndex + 1} / {allPhotos.length}
+                  </span>
+                </>
+              )}
             </div>
 
             {allPhotos.length > 1 && (
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+              <div
+                ref={galleryStripRef}
+                className="flex items-center gap-2 overflow-x-auto snap-x snap-mandatory pb-1"
+              >
                 {allPhotos.map((photo, idx) => {
-                  const selected = (activePhoto || cafe.imageUrl) === photo;
+                  const selected = safePhotoIndex === idx;
                   return (
                     <button
                       key={`${idx}-${photo.slice(0, 20)}`}
                       type="button"
-                      onClick={() => setActivePhoto(photo)}
-                      className={`w-16 h-12 rounded-lg overflow-hidden border shrink-0 cursor-pointer transition-all ${
+                      onClick={() => selectPhotoIndex(idx)}
+                      aria-label={`View cafe photo ${idx + 1}`}
+                      className={`w-20 h-14 rounded-lg overflow-hidden border shrink-0 snap-start cursor-pointer transition-all ${
                         selected
                           ? 'border-[#111827] ring-1 ring-[#111827]'
                           : 'border-[#E5E7EB] opacity-75 hover:opacity-100'
@@ -598,9 +654,17 @@ export function CafeDetailBooking({
                   </p>
                 )}
               </div>
-              <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">
-                {cafe.name}
-              </h1>
+              <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111827]">
+                  {cafe.name}
+                </h1>
+                {(cafe.specsProofImageUrl || cafe.specsVerified) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#111827]">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#111827]" />
+                    <span>Specs Verified</span>
+                  </span>
+                )}
+              </div>
               <p className="mt-1 text-sm text-[#4B5563]">{cafe.address}</p>
               {cafe.description && (
                 <p className="mt-2 text-sm text-[#4B5563]">{cafe.description}</p>
@@ -640,6 +704,33 @@ export function CafeDetailBooking({
                   </dd>
                 </div>
               </dl>
+
+              {cafe.specsProofImageUrl && (
+                <div className="mt-3 pt-3 border-t border-[#E5E7EB] space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSpecsProof((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>
+                      {showSpecsProof
+                        ? 'Hide hardware verification proof'
+                        : 'View hardware verification proof'}
+                    </span>
+                  </button>
+                  {showSpecsProof && (
+                    <div className="rounded-xl overflow-hidden border border-[#E5E7EB] bg-white aspect-[16/9] max-h-56">
+                      <img
+                        src={cafe.specsProofImageUrl}
+                        alt={`${cafe.name} verified hardware proof`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain bg-[#F8F9FA]"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </section>

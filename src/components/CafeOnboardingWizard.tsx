@@ -3,10 +3,13 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ImagePlus,
   Plus,
+  ShieldCheck,
   Smartphone,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
   Cafe,
@@ -22,6 +25,15 @@ import {
   isValidUpiVpa,
   WASDO_BOOKING_FEE_INR,
 } from '../lib/payments';
+import {
+  CITY_OTHER_VALUE,
+  CPU_PRESETS,
+  GPU_PRESETS,
+  INDIAN_CITIES,
+  MAX_GALLERY_PHOTOS,
+  MONITOR_HZ_PRESETS,
+  RAM_PRESETS,
+} from '../lib/presets';
 
 interface CafeOnboardingWizardProps {
   owner: OwnerSession;
@@ -70,20 +82,24 @@ export function CafeOnboardingWizard({
 
   // Step 1: Basics
   const [name, setName] = useState('');
-  const [city, setCity] = useState('');
+  const [cityOption, setCityOption] = useState<string>(INDIAN_CITIES[0]);
+  const [customCity, setCustomCity] = useState('');
   const [area, setArea] = useState('');
   const [address, setAddress] = useState('');
   const [openHours, setOpenHours] = useState('10:00 AM – 11:30 PM');
   const [hourlyPcPrice, setHourlyPcPrice] = useState('140');
   const [coverImageUrl, setCoverImageUrl] = useState('');
+  const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
 
-  // Step 2: PC Specs
-  const [gpu, setGpu] = useState('');
-  const [cpu, setCpu] = useState('');
-  const [ram, setRam] = useState('32GB DDR5');
-  const [monitorHz, setMonitorHz] = useState('240');
+  // Step 2: Anti-Clickbait Standardized PC Specs + Proof Photo
+  const [gpu, setGpu] = useState<string>(GPU_PRESETS[3]);
+  const [cpu, setCpu] = useState<string>(CPU_PRESETS[1]);
+  const [ram, setRam] = useState<string>(RAM_PRESETS[1]);
+  const [monitorHz, setMonitorHz] = useState<string>(String(MONITOR_HZ_PRESETS[2]));
   const [monitorDetails, setMonitorDetails] = useState('27" Fast IPS');
   const [pcCount, setPcCount] = useState('16');
+  const [specsProofImageUrl, setSpecsProofImageUrl] = useState('');
 
   // Step 3: Consoles with explicit Opt-Out toggle
   const [optOutConsoles, setOptOutConsoles] = useState(false);
@@ -101,16 +117,65 @@ export function CafeOnboardingWizard({
   const [snackCategory, setSnackCategory] = useState<SnackCategory>('Drink');
   const [snackPrice, setSnackPrice] = useState('');
 
+  const resolvedCity =
+    cityOption === CITY_OTHER_VALUE ? customCity.trim() : cityOption;
+
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setError('');
+    setUploadingPhotos(true);
     try {
-      const dataUrl = await readUploadedImage(file, 800, 0.7);
+      const dataUrl = await readUploadedImage(file, 800, 0.7, 95_000);
       setCoverImageUrl(dataUrl);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to upload image.');
+      setError(err instanceof Error ? err.message : 'Failed to upload cover photo.');
     } finally {
+      setUploadingPhotos(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const remainingSlots = Math.max(0, MAX_GALLERY_PHOTOS - galleryImages.length);
+    if (remainingSlots === 0) {
+      setError(`Maximum ${MAX_GALLERY_PHOTOS} gallery photos allowed.`);
+      e.target.value = '';
+      return;
+    }
+    setError('');
+    setUploadingPhotos(true);
+    try {
+      const compressed = await Promise.all(
+        files
+          .slice(0, remainingSlots)
+          .map((file) => readUploadedImage(file, 800, 0.7, 95_000))
+      );
+      setGalleryImages((prev) => [...prev, ...compressed].slice(0, MAX_GALLERY_PHOTOS));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to process gallery photos.');
+    } finally {
+      setUploadingPhotos(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSpecsProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setUploadingPhotos(true);
+    try {
+      const dataUrl = await readUploadedImage(file, 800, 0.7, 95_000);
+      setSpecsProofImageUrl(dataUrl);
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to upload specs verification photo.'
+      );
+    } finally {
+      setUploadingPhotos(false);
       e.target.value = '';
     }
   };
@@ -194,8 +259,8 @@ export function CafeOnboardingWizard({
         setError('Please enter your cafe name.');
         return false;
       }
-      if (!city.trim() || !area.trim()) {
-        setError('Please enter both city and area/locality.');
+      if (!resolvedCity || !area.trim()) {
+        setError('Please select a city (or enter one) and enter your area/locality.');
         return false;
       }
       const price = Number(hourlyPcPrice);
@@ -203,22 +268,32 @@ export function CafeOnboardingWizard({
         setError('Please enter a valid hourly PC price in ₹.');
         return false;
       }
+      if (!coverImageUrl) {
+        setError('Main Cover Photo is required before continuing.');
+        return false;
+      }
       return true;
     }
 
     if (step === 1) {
       if (!gpu.trim() || !cpu.trim() || !ram.trim()) {
-        setError('Please fill in GPU, CPU, and RAM specifications.');
+        setError('Please select GPU, CPU, and RAM presets.');
         return false;
       }
       const hz = Number(monitorHz);
       if (!Number.isFinite(hz) || hz < 60) {
-        setError('Please enter a valid monitor refresh rate (e.g. 144, 240, or 360 Hz).');
+        setError('Please select a valid monitor refresh rate.');
         return false;
       }
       const count = Number(pcCount);
       if (!Number.isFinite(count) || count < 1) {
         setError('Please enter how many gaming PCs your cafe has.');
+        return false;
+      }
+      if (!specsProofImageUrl) {
+        setError(
+          'Specs Verification Photo / Screenshot (rig setup or Task Manager / DxDiag) is required.'
+        );
         return false;
       }
       return true;
@@ -277,6 +352,14 @@ export function CafeOnboardingWizard({
   };
 
   const handleSubmit = async () => {
+    if (!coverImageUrl) {
+      setError('Main Cover Photo is required before publishing your cafe.');
+      return;
+    }
+    if (!specsProofImageUrl) {
+      setError('Specs Verification Photo / Screenshot is required before publishing.');
+      return;
+    }
     if (!validateCurrentStep()) return;
     setSubmitting(true);
     try {
@@ -323,9 +406,9 @@ export function CafeOnboardingWizard({
       const newCafe: Cafe = {
         id: `cafe-${Date.now()}`,
         name: name.trim(),
-        city: city.trim(),
+        city: resolvedCity,
         area: area.trim(),
-        address: address.trim() || `${area.trim()}, ${city.trim()}`,
+        address: address.trim() || `${area.trim()}, ${resolvedCity}`,
         openHours: openHours.trim() || '10:00 AM – 11:00 PM',
         hourlyPcPrice: Math.round(Number(hourlyPcPrice)),
         pcSpecs: {
@@ -340,7 +423,10 @@ export function CafeOnboardingWizard({
         consoles: normalizedConsoles,
         snacks: normalizedSnacks,
         payoutDetails,
-        imageUrl: coverImageUrl || undefined,
+        imageUrl: coverImageUrl,
+        galleryImages,
+        specsProofImageUrl,
+        specsVerified: Boolean(specsProofImageUrl),
         ownerId: owner.uid,
         ownerEmail: owner.email,
         createdAt: new Date().toISOString(),
@@ -457,14 +543,34 @@ export function CafeOnboardingWizard({
                 >
                   City *
                 </label>
-                <input
+                <select
                   id="onb-city"
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="e.g. Bengaluru"
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                />
+                  value={cityOption}
+                  onChange={(e) => {
+                    setCityOption(e.target.value);
+                    if (error) setError('');
+                  }}
+                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                >
+                  {INDIAN_CITIES.map((cityItem) => (
+                    <option key={cityItem} value={cityItem}>
+                      {cityItem}
+                    </option>
+                  ))}
+                  <option value={CITY_OTHER_VALUE}>Other</option>
+                </select>
+
+                {cityOption === CITY_OTHER_VALUE && (
+                  <input
+                    id="onb-city-other"
+                    type="text"
+                    value={customCity}
+                    onChange={(e) => setCustomCity(e.target.value)}
+                    placeholder="Enter your city name"
+                    aria-label="Custom city name"
+                    className="mt-2 w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                  />
+                )}
               </div>
 
               <div>
@@ -539,15 +645,15 @@ export function CafeOnboardingWizard({
               </div>
             </div>
 
-            {/* Optional Cover Photo Upload */}
-            <div className="pt-2">
-              <div className="flex items-center justify-between mb-1.5">
+            {/* Mandatory Main Cover Photo Upload */}
+            <div className="pt-2 space-y-2">
+              <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-[#374151]">
-                  Cafe Cover Photo (optional)
+                  Main Cover Photo *
                 </span>
-                <label className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer">
+                <label className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>{coverImageUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                  <span>{coverImageUrl ? 'Change Cover' : 'Upload Cover *'}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -556,29 +662,100 @@ export function CafeOnboardingWizard({
                   />
                 </label>
               </div>
-              {coverImageUrl && (
-                <div className="rounded-xl overflow-hidden border border-[#E5E7EB] bg-white aspect-[16/9] max-h-44">
+              {coverImageUrl ? (
+                <div className="relative rounded-xl overflow-hidden border border-[#E5E7EB] bg-white aspect-[16/9] max-h-48">
                   <img
                     src={coverImageUrl}
                     alt="Cafe cover preview"
                     className="w-full h-full object-cover"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setCoverImageUrl('')}
+                    aria-label="Remove main cover photo"
+                    className="absolute top-2 right-2 w-8 h-8 rounded-lg bg-white/95 border border-[#E5E7EB] text-[#111827] hover:text-[#B91C1C] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="p-4 bg-white border border-dashed border-[#D1D5DB] rounded-xl text-xs text-[#6B7280]">
+                  Required — upload a main photo of your cafe before continuing or publishing.
+                </div>
+              )}
+            </div>
+
+            {/* Multi-Photo Gallery Upload (up to 6 photos, compressed to 800px / 0.7) */}
+            <div className="pt-2 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-xs font-medium text-[#374151]">
+                    Gallery Photos ({galleryImages.length}/{MAX_GALLERY_PHOTOS})
+                  </span>
+                  <p className="text-[11px] text-[#6B7280]">
+                    Optional interior &amp; station photos compressed automatically.
+                  </p>
+                </div>
+                <label
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] inline-flex items-center gap-1.5 ${
+                    galleryImages.length >= MAX_GALLERY_PHOTOS
+                      ? 'opacity-50 cursor-not-allowed'
+                      : 'hover:border-[#111827] cursor-pointer'
+                  }`}
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>Add Gallery Photos</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={galleryImages.length >= MAX_GALLERY_PHOTOS}
+                    onChange={handleGalleryUpload}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              {galleryImages.length > 0 && (
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                  {galleryImages.map((imgUrl, idx) => (
+                    <div
+                      key={`${idx}-${imgUrl.slice(0, 24)}`}
+                      className="relative rounded-xl overflow-hidden border border-[#E5E7EB] aspect-square bg-white"
+                    >
+                      <img
+                        src={imgUrl}
+                        alt={`Gallery preview ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label={`Remove gallery photo ${idx + 1}`}
+                        className="absolute top-1 right-1 w-6 h-6 rounded-md bg-white/95 border border-[#E5E7EB] text-[#111827] hover:text-[#B91C1C] flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {/* STEP 2: PC Hardware Specs */}
+        {/* STEP 2: Anti-Clickbait Standardized PC Hardware Specs + Proof Photo */}
         {step === 1 && (
           <div className="space-y-4">
             <div>
               <h2 className="text-base font-semibold text-[#111827]">
-                PC hardware specifications
+                Verified PC hardware specifications
               </h2>
               <p className="text-xs text-[#6B7280] mt-0.5">
-                Gamers filter by GPU and refresh rate — enter your exact station
-                hardware.
+                Choose standardized hardware tiers and upload a verification photo
+                to earn the Specs Verified badge.
               </p>
             </div>
 
@@ -590,14 +767,18 @@ export function CafeOnboardingWizard({
                 >
                   Graphics Card (GPU) *
                 </label>
-                <input
+                <select
                   id="onb-gpu"
-                  type="text"
                   value={gpu}
                   onChange={(e) => setGpu(e.target.value)}
-                  placeholder="e.g. NVIDIA RTX 4080"
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                />
+                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                >
+                  {GPU_PRESETS.map((preset) => (
+                    <option key={preset} value={preset}>
+                      {preset}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -607,14 +788,18 @@ export function CafeOnboardingWizard({
                 >
                   Processor (CPU) *
                 </label>
-                <input
+                <select
                   id="onb-cpu"
-                  type="text"
                   value={cpu}
                   onChange={(e) => setCpu(e.target.value)}
-                  placeholder="e.g. Intel Core i7-14700K"
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                />
+                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                >
+                  {CPU_PRESETS.map((preset) => (
+                    <option key={preset} value={preset}>
+                      {preset}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -626,14 +811,18 @@ export function CafeOnboardingWizard({
                 >
                   RAM *
                 </label>
-                <input
+                <select
                   id="onb-ram"
-                  type="text"
                   value={ram}
                   onChange={(e) => setRam(e.target.value)}
-                  placeholder="32GB DDR5"
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                />
+                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                >
+                  {RAM_PRESETS.map((preset) => (
+                    <option key={preset} value={preset}>
+                      {preset}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -641,18 +830,20 @@ export function CafeOnboardingWizard({
                   htmlFor="onb-hz"
                   className="block text-xs font-medium text-[#374151] mb-1"
                 >
-                  Monitor Refresh (Hz) *
+                  Monitor Refresh Rate *
                 </label>
-                <input
+                <select
                   id="onb-hz"
-                  type="number"
-                  min={60}
-                  max={540}
                   value={monitorHz}
                   onChange={(e) => setMonitorHz(e.target.value)}
-                  placeholder="240"
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
-                />
+                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                >
+                  {MONITOR_HZ_PRESETS.map((hzPreset) => (
+                    <option key={hzPreset} value={String(hzPreset)}>
+                      {hzPreset}Hz
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -689,6 +880,57 @@ export function CafeOnboardingWizard({
                 placeholder='e.g. 27" QHD OLED or 24.5" Fast IPS'
                 className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
               />
+            </div>
+
+            {/* Required Specs Verification Photo / Screenshot */}
+            <div className="pt-2 space-y-2 border-t border-[#E5E7EB]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <div>
+                  <span className="text-xs font-medium text-[#374151] inline-flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#111827]" />
+                    <span>Specs Verification Photo / Screenshot *</span>
+                  </span>
+                  <p className="text-[11px] text-[#6B7280] mt-0.5">
+                    Upload a photo of your PC rig or a Task Manager / DxDiag screenshot.
+                  </p>
+                </div>
+                <label className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{specsProofImageUrl ? 'Replace Proof' : 'Upload Proof *'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSpecsProofUpload}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              {specsProofImageUrl ? (
+                <div className="relative rounded-xl overflow-hidden border border-[#E5E7EB] bg-white aspect-[16/9] max-h-48">
+                  <img
+                    src={specsProofImageUrl}
+                    alt="Specs verification proof"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute bottom-2 left-2 px-2.5 py-1 rounded-md bg-white/95 border border-[#E5E7EB] text-[11px] font-semibold text-[#111827] inline-flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Specs Verified Preview</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSpecsProofImageUrl('')}
+                    aria-label="Remove specs verification photo"
+                    className="absolute top-2 right-2 w-8 h-8 rounded-lg bg-white/95 border border-[#E5E7EB] text-[#111827] hover:text-[#B91C1C] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="p-4 bg-white border border-dashed border-[#D1D5DB] rounded-xl text-xs text-[#6B7280]">
+                  Required — upload a Task Manager, DxDiag, or rig photo to unlock the public Specs Verified badge.
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1018,7 +1260,10 @@ export function CafeOnboardingWizard({
               <p className="font-semibold text-[#111827]">Ready to publish</p>
               <p className="text-[#4B5563]">
                 <span className="font-medium text-[#111827]">{name}</span> · {area},{' '}
-                {city} · ₹{hourlyPcPrice}/hr PC ({pcCount} PCs · {gpu} · {monitorHz}Hz)
+                {resolvedCity} · ₹{hourlyPcPrice}/hr PC ({pcCount} PCs · {gpu} · {monitorHz}Hz)
+              </p>
+              <p className="text-[#4B5563]">
+                Photos: Cover uploaded · {galleryImages.length} gallery · Specs Verified proof attached
               </p>
               <p className="text-[#4B5563]">
                 {optOutConsoles
@@ -1043,6 +1288,12 @@ export function CafeOnboardingWizard({
           </p>
         )}
 
+        {!coverImageUrl && (
+          <p className="text-xs text-[#B91C1C]">
+            Main Cover Photo is required before publishing your cafe.
+          </p>
+        )}
+
         {/* Navigation Footer */}
         <div className="pt-4 border-t border-[#E5E7EB] flex items-center justify-between gap-3">
           {step > 0 ? (
@@ -1062,17 +1313,18 @@ export function CafeOnboardingWizard({
             <button
               type="button"
               onClick={handleNext}
-              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] inline-flex items-center gap-1.5 cursor-pointer"
+              disabled={uploadingPhotos || (step === 0 && !coverImageUrl) || (step === 1 && !specsProofImageUrl)}
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <span>Continue</span>
+              <span>{uploadingPhotos ? 'Compressing...' : 'Continue'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           ) : (
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={submitting}
-              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              disabled={submitting || uploadingPhotos || !coverImageUrl || !specsProofImageUrl}
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Check className="w-4 h-4" />
               <span>{submitting ? 'Publishing...' : 'Publish Cafe Live'}</span>

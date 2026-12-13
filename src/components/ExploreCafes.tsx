@@ -1,10 +1,19 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Search, SlidersHorizontal, Star, X } from 'lucide-react';
+import {
+  ArrowRight,
+  MapPin,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Star,
+  X,
+} from 'lucide-react';
 import type { Cafe, CafeReview } from '../types/wasdo';
 import { CafeImage } from './CafeImage';
 import { LoyaltyCardList } from './LoyaltyCard';
 import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
 import { computeCafeRatingSummary } from '../lib/weeks';
+import { INDIAN_CITIES, matchStandardIndianCity } from '../lib/presets';
 
 interface ExploreCafesProps {
   cafes: Cafe[];
@@ -31,14 +40,27 @@ export function ExploreCafes({
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
 
   const cities = useMemo(() => {
-    const unique = Array.from(new Set(cafes.map((c) => c.city))).sort();
-    return ['All', ...unique];
+    const standardSet = new Set<string>(INDIAN_CITIES);
+    const customCities: string[] = [];
+    for (const cafe of cafes) {
+      const trimmed = (cafe.city || '').trim();
+      if (!trimmed) continue;
+      if (matchStandardIndianCity(trimmed)) continue;
+      if (!customCities.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+        customCities.push(trimmed);
+      }
+    }
+    customCities.sort((a, b) => a.localeCompare(b));
+    return [...Array.from(standardSet), ...customCities];
   }, [cafes]);
 
   const filteredCafes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return cafes.filter((cafe) => {
-      if (selectedCity !== 'All' && cafe.city !== selectedCity) {
+      if (
+        selectedCity !== 'All' &&
+        (cafe.city || '').trim().toLowerCase() !== selectedCity.toLowerCase()
+      ) {
         return false;
       }
 
@@ -162,25 +184,27 @@ export function ExploreCafes({
               showFiltersMobile ? 'flex' : 'hidden md:flex'
             } flex-col md:flex-row md:items-center md:justify-between gap-3 pt-1`}
           >
-            {/* City Filter */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-              {cities.map((city) => {
-                const active = selectedCity === city;
-                return (
-                  <button
-                    key={city}
-                    type="button"
-                    onClick={() => setSelectedCity(city)}
-                    className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
-                      active
-                        ? 'bg-[#111827] text-white border-[#111827]'
-                        : 'bg-[#F8F9FA] text-[#374151] border-[#E5E7EB] hover:border-[#111827]'
-                    }`}
-                  >
-                    {city}
-                  </button>
-                );
-              })}
+            {/* Standardized City Filter Dropdown */}
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="relative flex items-center">
+                <MapPin
+                  className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <select
+                  value={selectedCity}
+                  onChange={(e) => setSelectedCity(e.target.value)}
+                  aria-label="Filter cafes by city"
+                  className="h-10 pl-8 pr-8 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs font-medium text-[#111827] focus:bg-white focus:border-[#111827] cursor-pointer"
+                >
+                  <option value="All">All Cities</option>
+                  {cities.map((city) => (
+                    <option key={city} value={city}>
+                      {city}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             {/* PC Specs & Console Segmented Controls */}
@@ -349,6 +373,15 @@ export function ExploreCafes({
                       <span className="text-xs font-normal text-[#6B7280]">/hr</span>
                     </p>
                   </div>
+
+                  {(cafe.specsProofImageUrl || cafe.specsVerified) && (
+                    <div className="mt-2">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#111827]">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#111827]" />
+                        <span>Specs Verified</span>
+                      </span>
+                    </div>
+                  )}
 
                   {/* Unboxed Hardware Spec Strip */}
                   <div className="mt-4 pt-4 border-t border-[#E5E7EB] space-y-1.5 text-xs sm:text-sm">
