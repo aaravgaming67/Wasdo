@@ -46,6 +46,8 @@ interface ConsoleDraft {
   id: string;
   name: string;
   pricePerHour: string;
+  extraPlayerPricePerHour: string;
+  maxPlayersPerConsole: string;
   count: string;
 }
 
@@ -65,9 +67,27 @@ const STEPS = [
 ];
 
 const QUICK_CONSOLES = [
-  { name: 'PlayStation 5', pricePerHour: '200', count: '2' },
-  { name: 'Xbox Series X', pricePerHour: '180', count: '2' },
-  { name: 'Nintendo Switch OLED', pricePerHour: '140', count: '2' },
+  {
+    name: 'PlayStation 5',
+    pricePerHour: '200',
+    extraPlayerPricePerHour: '50',
+    maxPlayersPerConsole: '4',
+    count: '2',
+  },
+  {
+    name: 'Xbox Series X',
+    pricePerHour: '180',
+    extraPlayerPricePerHour: '50',
+    maxPlayersPerConsole: '4',
+    count: '2',
+  },
+  {
+    name: 'Nintendo Switch OLED',
+    pricePerHour: '140',
+    extraPlayerPricePerHour: '40',
+    maxPlayersPerConsole: '4',
+    count: '2',
+  },
 ];
 
 export function CafeOnboardingWizard({
@@ -93,10 +113,10 @@ export function CafeOnboardingWizard({
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
 
   // Step 2: Anti-Clickbait Standardized PC Specs + Proof Photo
-  const [gpu, setGpu] = useState<string>(GPU_PRESETS[3]);
-  const [cpu, setCpu] = useState<string>(CPU_PRESETS[1]);
-  const [ram, setRam] = useState<string>(RAM_PRESETS[1]);
-  const [monitorHz, setMonitorHz] = useState<string>(String(MONITOR_HZ_PRESETS[2]));
+  const [gpu, setGpu] = useState<string>('RTX 4060');
+  const [cpu, setCpu] = useState<string>('Intel Core i7 (13th/14th Gen)');
+  const [ram, setRam] = useState<string>('32 GB DDR5');
+  const [monitorHz, setMonitorHz] = useState<string>('240');
   const [monitorDetails, setMonitorDetails] = useState('27" Fast IPS');
   const [pcCount, setPcCount] = useState('16');
   const [specsProofImageUrl, setSpecsProofImageUrl] = useState('');
@@ -104,7 +124,14 @@ export function CafeOnboardingWizard({
   // Step 3: Consoles with explicit Opt-Out toggle
   const [optOutConsoles, setOptOutConsoles] = useState(false);
   const [consoles, setConsoles] = useState<ConsoleDraft[]>([
-    { id: 'con-draft-1', name: '', pricePerHour: '', count: '2' },
+    {
+      id: 'con-draft-1',
+      name: '',
+      pricePerHour: '',
+      extraPlayerPricePerHour: '50',
+      maxPlayersPerConsole: '4',
+      count: '2',
+    },
   ]);
 
   // Step 4: Mandatory Cafe UPI Setup (VPA + Payee Name)
@@ -183,6 +210,8 @@ export function CafeOnboardingWizard({
   const addConsoleRow = (preset?: {
     name: string;
     pricePerHour: string;
+    extraPlayerPricePerHour: string;
+    maxPlayersPerConsole: string;
     count: string;
   }) => {
     setConsoles((prev) => {
@@ -200,6 +229,8 @@ export function CafeOnboardingWizard({
           id: `con-draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name: preset?.name || '',
           pricePerHour: preset?.pricePerHour || '',
+          extraPlayerPricePerHour: preset?.extraPlayerPricePerHour || '50',
+          maxPlayersPerConsole: preset?.maxPlayersPerConsole || '4',
           count: preset?.count || '2',
         },
       ];
@@ -312,7 +343,17 @@ export function CafeOnboardingWizard({
         }
         const price = Number(row.pricePerHour);
         if (!Number.isFinite(price) || price <= 0) {
-          setError(`Enter a valid hourly price in ₹ for ${row.name.trim()}.`);
+          setError(`Enter a valid 1-player base hourly price in ₹ for ${row.name.trim()}.`);
+          return false;
+        }
+        const extraPrice = Number(row.extraPlayerPricePerHour || '0');
+        if (!Number.isFinite(extraPrice) || extraPrice < 0) {
+          setError(`Extra player / controller rate for ${row.name.trim()} must be ₹0 or more.`);
+          return false;
+        }
+        const maxPlayers = Number(row.maxPlayersPerConsole || '4');
+        if (!Number.isFinite(maxPlayers) || maxPlayers < 1 || maxPlayers > 8) {
+          setError(`Max players per console for ${row.name.trim()} must be between 1 and 8.`);
           return false;
         }
         const count = Number(row.count);
@@ -369,6 +410,14 @@ export function CafeOnboardingWizard({
             id: `con-${Date.now()}-${idx}`,
             name: c.name.trim(),
             pricePerHour: Math.round(Number(c.pricePerHour)),
+            extraPlayerPricePerHour: Math.max(
+              0,
+              Math.round(Number(c.extraPlayerPricePerHour || '0'))
+            ),
+            maxPlayersPerConsole: Math.max(
+              1,
+              Math.min(8, Math.round(Number(c.maxPlayersPerConsole || '4')))
+            ),
             count: Math.round(Number(c.count)),
           }));
 
@@ -999,76 +1048,144 @@ export function CafeOnboardingWizard({
                 </div>
 
                 <div className="space-y-3">
-                  {consoles.map((row, idx) => (
-                    <div
-                      key={row.id}
-                      className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-[#6B7280]">
-                          Console #{idx + 1}
-                        </span>
-                        {consoles.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => removeConsoleRow(row.id)}
-                            aria-label="Remove console"
-                            className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Remove</span>
-                          </button>
+                  {consoles.map((row, idx) => {
+                    const baseRate = Math.max(0, Math.round(Number(row.pricePerHour) || 0));
+                    const extraRate = Math.max(
+                      0,
+                      Math.round(Number(row.extraPlayerPricePerHour || '0') || 0)
+                    );
+                    const maxPlayers = Math.max(
+                      1,
+                      Math.min(8, Math.round(Number(row.maxPlayersPerConsole || '4') || 4))
+                    );
+
+                    return (
+                      <div
+                        key={row.id}
+                        className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-[#6B7280]">
+                            Console #{idx + 1}
+                          </span>
+                          {consoles.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeConsoleRow(row.id)}
+                              aria-label="Remove console"
+                              className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                          <div className="sm:col-span-6">
+                            <label className="block text-xs text-[#6B7280] mb-1">
+                              Console Name *
+                            </label>
+                            <input
+                              type="text"
+                              value={row.name}
+                              onChange={(e) =>
+                                updateConsoleRow(row.id, 'name', e.target.value)
+                              }
+                              placeholder="e.g. PS5, Xbox Series X"
+                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-sm text-[#111827] focus:bg-white focus:border-[#111827]"
+                            />
+                          </div>
+                          <div className="sm:col-span-3">
+                            <label className="block text-xs text-[#6B7280] mb-1">
+                              1P Base (₹/hr) *
+                            </label>
+                            <input
+                              type="number"
+                              min={10}
+                              value={row.pricePerHour}
+                              onChange={(e) =>
+                                updateConsoleRow(row.id, 'pricePerHour', e.target.value)
+                              }
+                              placeholder="200"
+                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                            />
+                          </div>
+                          <div className="sm:col-span-3">
+                            <label className="block text-xs text-[#6B7280] mb-1">
+                              No. of Consoles *
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={row.count}
+                              onChange={(e) =>
+                                updateConsoleRow(row.id, 'count', e.target.value)
+                              }
+                              placeholder="2"
+                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          <div>
+                            <label className="block text-xs text-[#6B7280] mb-1">
+                              Extra Player / Controller (₹/hr)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={row.extraPlayerPricePerHour}
+                              onChange={(e) =>
+                                updateConsoleRow(
+                                  row.id,
+                                  'extraPlayerPricePerHour',
+                                  e.target.value
+                                )
+                              }
+                              placeholder="50"
+                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs text-[#6B7280] mb-1">
+                              Max Players per Console
+                            </label>
+                            <select
+                              value={row.maxPlayersPerConsole}
+                              onChange={(e) =>
+                                updateConsoleRow(
+                                  row.id,
+                                  'maxPlayersPerConsole',
+                                  e.target.value
+                                )
+                              }
+                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                            >
+                              {[1, 2, 3, 4, 5, 6, 7, 8].map((cnt) => (
+                                <option key={cnt} value={String(cnt)}>
+                                  Up to {cnt} {cnt === 1 ? 'player' : 'players'}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        {baseRate > 0 && (
+                          <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                            Pricing preview: 1P ₹{baseRate}/hr
+                            {maxPlayers >= 2
+                              ? ` · 2P ₹${baseRate + extraRate}/hr`
+                              : ''}
+                            {maxPlayers > 2
+                              ? ` · ${maxPlayers}P ₹${baseRate + extraRate * (maxPlayers - 1)}/hr`
+                              : ''}
+                          </p>
                         )}
                       </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                        <div className="sm:col-span-6">
-                          <label className="block text-xs text-[#6B7280] mb-1">
-                            Console Name *
-                          </label>
-                          <input
-                            type="text"
-                            value={row.name}
-                            onChange={(e) =>
-                              updateConsoleRow(row.id, 'name', e.target.value)
-                            }
-                            placeholder="e.g. PS5, Xbox Series X"
-                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-sm text-[#111827] focus:bg-white focus:border-[#111827]"
-                          />
-                        </div>
-                        <div className="sm:col-span-3">
-                          <label className="block text-xs text-[#6B7280] mb-1">
-                            Price (₹/hr) *
-                          </label>
-                          <input
-                            type="number"
-                            min={10}
-                            value={row.pricePerHour}
-                            onChange={(e) =>
-                              updateConsoleRow(row.id, 'pricePerHour', e.target.value)
-                            }
-                            placeholder="200"
-                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
-                          />
-                        </div>
-                        <div className="sm:col-span-3">
-                          <label className="block text-xs text-[#6B7280] mb-1">
-                            Pods *
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            value={row.count}
-                            onChange={(e) =>
-                              updateConsoleRow(row.id, 'count', e.target.value)
-                            }
-                            placeholder="2"
-                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <button
@@ -1269,7 +1386,14 @@ export function CafeOnboardingWizard({
                 {optOutConsoles
                   ? 'Consoles: Opted out (PC-only cafe)'
                   : `Consoles: ${consoles
-                      .map((c) => `${c.name} (₹${c.pricePerHour}/hr)`)
+                      .map(
+                        (c) =>
+                          `${c.name} (₹${c.pricePerHour}/hr${
+                            Number(c.extraPlayerPricePerHour || '0') > 0
+                              ? ` +₹${c.extraPlayerPricePerHour}/extra player, max ${c.maxPlayersPerConsole || '4'}P`
+                              : ''
+                          })`
+                      )
                       .join(', ')}`}
               </p>
               <p className="text-[#4B5563]">

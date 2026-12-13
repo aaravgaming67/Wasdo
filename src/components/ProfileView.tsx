@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react';
 import {
   Camera,
   Check,
+  Gamepad2,
   ImagePlus,
   LogOut,
+  Plus,
   ShieldCheck,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { Cafe, UserSession } from '../types/wasdo';
+import type { Cafe, ConsoleOption, UserSession } from '../types/wasdo';
 import { readUploadedImage } from '../lib/imageUpload';
 import { buildSampleCafeUpiId, isValidUpiVpa } from '../lib/payments';
 import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
@@ -118,6 +121,31 @@ export function ProfileView({
   const [cafeGallery, setCafeGallery] = useState<string[]>(
     (activeCafe?.galleryImages || []).slice(0, MAX_GALLERY_PHOTOS)
   );
+  const [cafeHourlyPcPrice, setCafeHourlyPcPrice] = useState<string>(
+    String(activeCafe?.hourlyPcPrice || 120)
+  );
+  const [cafeHasConsoles, setCafeHasConsoles] = useState<boolean>(
+    Boolean(activeCafe?.hasConsoles && (activeCafe?.consoles?.length || 0) > 0)
+  );
+  const [cafeConsoles, setCafeConsoles] = useState<
+    Array<{
+      id: string;
+      name: string;
+      pricePerHour: string;
+      extraPlayerPricePerHour: string;
+      maxPlayersPerConsole: string;
+      count: string;
+    }>
+  >(() =>
+    (activeCafe?.consoles || []).map((c) => ({
+      id: c.id,
+      name: c.name,
+      pricePerHour: String(c.pricePerHour),
+      extraPlayerPricePerHour: String(c.extraPlayerPricePerHour ?? 0),
+      maxPlayersPerConsole: String(c.maxPlayersPerConsole ?? 4),
+      count: String(c.count),
+    }))
+  );
   const [uploadingCafeImages, setUploadingCafeImages] = useState(false);
   const [savingCafe, setSavingCafe] = useState(false);
   const [cafeSavedMsg, setCafeSavedMsg] = useState('');
@@ -147,8 +175,22 @@ export function ProfileView({
     );
     setCafeCoverUrl(activeCafe.imageUrl || '');
     setCafeGallery((activeCafe.galleryImages || []).slice(0, MAX_GALLERY_PHOTOS));
+    setCafeHourlyPcPrice(String(activeCafe.hourlyPcPrice || 120));
+    setCafeHasConsoles(
+      Boolean(activeCafe.hasConsoles && (activeCafe.consoles?.length || 0) > 0)
+    );
+    setCafeConsoles(
+      (activeCafe.consoles || []).map((c) => ({
+        id: c.id,
+        name: c.name,
+        pricePerHour: String(c.pricePerHour),
+        extraPlayerPricePerHour: String(c.extraPlayerPricePerHour ?? 0),
+        maxPlayersPerConsole: String(c.maxPlayersPerConsole ?? 4),
+        count: String(c.count),
+      }))
+    );
     setCafeSavedMsg('');
-  }, [activeCafe?.id]);
+  }, [activeCafe?.id, activeCafe?.consoles, activeCafe?.hasConsoles, activeCafe?.hourlyPcPrice]);
 
   const resolvedCafeCity =
     cafeCityOption === CITY_OTHER_VALUE ? cafeCustomCity.trim() : cafeCityOption;
@@ -281,6 +323,58 @@ export function ProfileView({
       );
       return;
     }
+    const parsedHourlyPcPrice = Math.max(
+      1,
+      Math.min(50000, Math.round(Number(cafeHourlyPcPrice) || 0))
+    );
+    if (!Number.isFinite(Number(cafeHourlyPcPrice)) || Number(cafeHourlyPcPrice) <= 0) {
+      setUploadError('Enter a valid hourly PC rate in ₹.');
+      return;
+    }
+
+    let normalizedConsoles: ConsoleOption[] = [];
+    if (cafeHasConsoles) {
+      if (cafeConsoles.length === 0) {
+        setUploadError('Add at least 1 console type or switch Consoles off.');
+        return;
+      }
+      for (const c of cafeConsoles) {
+        if (!c.name.trim()) {
+          setUploadError('Every console must have a name (e.g. PlayStation 5).');
+          return;
+        }
+        const base = Number(c.pricePerHour);
+        if (!Number.isFinite(base) || base <= 0) {
+          setUploadError(`Enter a valid 1-player hourly rate for ${c.name.trim()}.`);
+          return;
+        }
+        const extra = Number(c.extraPlayerPricePerHour || '0');
+        if (!Number.isFinite(extra) || extra < 0) {
+          setUploadError(`Extra player / controller rate for ${c.name.trim()} must be ₹0 or more.`);
+          return;
+        }
+        const pods = Number(c.count);
+        if (!Number.isFinite(pods) || pods < 1) {
+          setUploadError(`Enter at least 1 console unit for ${c.name.trim()}.`);
+          return;
+        }
+      }
+      normalizedConsoles = cafeConsoles.map((c, idx) => ({
+        id: c.id || `con-${Date.now()}-${idx}`,
+        name: c.name.trim(),
+        pricePerHour: Math.round(Number(c.pricePerHour)),
+        extraPlayerPricePerHour: Math.max(
+          0,
+          Math.round(Number(c.extraPlayerPricePerHour || '0'))
+        ),
+        maxPlayersPerConsole: Math.max(
+          1,
+          Math.min(8, Math.round(Number(c.maxPlayersPerConsole || '4')))
+        ),
+        count: Math.max(1, Math.round(Number(c.count))),
+      }));
+    }
+
     const parsedPcCount = Math.max(1, Math.min(500, Math.round(Number(cafePcCount) || 1)));
     setSavingCafe(true);
     setCafeSavedMsg('');
@@ -294,6 +388,7 @@ export function ProfileView({
         address: cafeAddress.trim() || `${cafeArea.trim()}, ${resolvedCafeCity}`,
         openHours: cafeHours.trim() || activeCafe.openHours,
         description: cafeDesc.trim(),
+        hourlyPcPrice: parsedHourlyPcPrice,
         pcSpecs: {
           gpu: cafeGpu,
           cpu: cafeCpu,
@@ -302,6 +397,8 @@ export function ProfileView({
           monitorDetails: cafeMonitorDetails.trim() || undefined,
           pcCount: parsedPcCount,
         },
+        hasConsoles: cafeHasConsoles && normalizedConsoles.length > 0,
+        consoles: normalizedConsoles,
         payoutDetails: {
           payoutMethod: 'upi',
           accountHolderName: cafePayeeName.trim(),
@@ -613,7 +710,7 @@ export function ProfileView({
 
             {cafeGallery.length === 0 ? (
               <p className="text-xs text-[#6B7280] p-4 bg-white border border-[#E5E7EB] rounded-xl">
-                Add extra photos of your PC rigs, console pods, or snack counter.
+                Add extra photos of your PC rigs, console setups, or snack counter.
               </p>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -943,6 +1040,246 @@ export function ProfileView({
                 </p>
               )}
             </div>
+          </div>
+
+          {/* PC Rate & Console Extra-Player Pricing */}
+          <div className="pt-4 border-t border-[#E5E7EB] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[#111827] inline-flex items-center gap-1.5">
+                  <Gamepad2 className="w-4 h-4" />
+                  <span>Station &amp; Console Extra-Player Pricing</span>
+                </h3>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Set your PC rate and decide how much extra to charge per extra controller on consoles.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cafeHasConsoles}
+                onClick={() => {
+                  const next = !cafeHasConsoles;
+                  setCafeHasConsoles(next);
+                  if (next && cafeConsoles.length === 0) {
+                    setCafeConsoles([
+                      {
+                        id: `con-${Date.now()}`,
+                        name: 'PlayStation 5',
+                        pricePerHour: '200',
+                        extraPlayerPricePerHour: '50',
+                        maxPlayersPerConsole: '4',
+                        count: '2',
+                      },
+                    ]);
+                  }
+                }}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto ${
+                  cafeHasConsoles
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#6B7280] border-[#E5E7EB]'
+                }`}
+              >
+                {cafeHasConsoles ? 'Consoles Enabled' : 'PC-Only (Enable Consoles)'}
+              </button>
+            </div>
+
+            <div className="sm:max-w-xs">
+              <label
+                htmlFor="edit-cafe-pcprice"
+                className="block text-xs font-medium text-[#374151] mb-1"
+              >
+                PC Hourly Rate (₹/hr) *
+              </label>
+              <input
+                id="edit-cafe-pcprice"
+                type="number"
+                min={10}
+                value={cafeHourlyPcPrice}
+                onChange={(e) => setCafeHourlyPcPrice(e.target.value)}
+                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+              />
+            </div>
+
+            {cafeHasConsoles && (
+              <div className="space-y-3">
+                {cafeConsoles.map((row, idx) => {
+                  const baseRate = Math.max(0, Math.round(Number(row.pricePerHour) || 0));
+                  const extraRate = Math.max(
+                    0,
+                    Math.round(Number(row.extraPlayerPricePerHour || '0') || 0)
+                  );
+                  const maxP = Math.max(
+                    1,
+                    Math.min(8, Math.round(Number(row.maxPlayersPerConsole || '4') || 4))
+                  );
+                  return (
+                    <div
+                      key={row.id}
+                      className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-[#6B7280]">
+                          Console #{idx + 1}
+                        </span>
+                        {cafeConsoles.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCafeConsoles((prev) =>
+                                prev.filter((r) => r.id !== row.id)
+                              )
+                            }
+                            aria-label="Remove console"
+                            className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-6">
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            Console Name *
+                          </label>
+                          <input
+                            type="text"
+                            value={row.name}
+                            onChange={(e) =>
+                              setCafeConsoles((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id ? { ...r, name: e.target.value } : r
+                                )
+                              )
+                            }
+                            placeholder="e.g. PlayStation 5"
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-sm text-[#111827] focus:bg-white focus:border-[#111827]"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            1P Base (₹/hr) *
+                          </label>
+                          <input
+                            type="number"
+                            min={10}
+                            value={row.pricePerHour}
+                            onChange={(e) =>
+                              setCafeConsoles((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id
+                                    ? { ...r, pricePerHour: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            No. of Consoles *
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={row.count}
+                            onChange={(e) =>
+                              setCafeConsoles((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id ? { ...r, count: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            Extra Player / Controller (₹/hr)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={row.extraPlayerPricePerHour}
+                            onChange={(e) =>
+                              setCafeConsoles((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id
+                                    ? { ...r, extraPlayerPricePerHour: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            Max Players per Console
+                          </label>
+                          <select
+                            value={row.maxPlayersPerConsole}
+                            onChange={(e) =>
+                              setCafeConsoles((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id
+                                    ? { ...r, maxPlayersPerConsole: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                          >
+                            {[1, 2, 3, 4, 5, 6, 7, 8].map((cnt) => (
+                              <option key={cnt} value={String(cnt)}>
+                                Up to {cnt} {cnt === 1 ? 'player' : 'players'}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      {baseRate > 0 && (
+                        <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                          Pricing preview: 1P ₹{baseRate}/hr
+                          {maxP >= 2 ? ` · 2P ₹${baseRate + extraRate}/hr` : ''}
+                          {maxP > 2
+                            ? ` · ${maxP}P ₹${baseRate + extraRate * (maxP - 1)}/hr`
+                            : ''}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCafeConsoles((prev) => [
+                      ...prev,
+                      {
+                        id: `con-${Date.now()}`,
+                        name: 'Xbox Series X',
+                        pricePerHour: '180',
+                        extraPlayerPricePerHour: '50',
+                        maxPlayersPerConsole: '4',
+                        count: '2',
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add another console</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Cafe UPI Payout Setup */}

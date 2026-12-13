@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { CheckCircle2, Clock, X, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Users, X, XCircle } from 'lucide-react';
 import type { Booking } from '../types/wasdo';
 import {
   buildPassCheckInUrl,
@@ -13,6 +13,7 @@ interface BookingPassModalProps {
   booking: Booking;
   onClose: () => void;
   onViewAllPasses?: () => void;
+  onOpenSquadSplit?: (booking: Booking) => void;
 }
 
 const SNACK_STATUS_LABELS: Record<Booking['snackStatus'], string> = {
@@ -33,6 +34,7 @@ export function BookingPassModal({
   booking,
   onClose,
   onViewAllPasses,
+  onOpenSquadSplit,
 }: BookingPassModalProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const checkInUrl = buildPassCheckInUrl(booking);
@@ -357,23 +359,35 @@ export function BookingPassModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="p-5 border-t border-[#E5E7EB] bg-[#F8F9FA] flex items-center gap-3">
-          {onViewAllPasses && (
+        <div className="p-5 border-t border-[#E5E7EB] bg-[#F8F9FA] space-y-2.5">
+          {!isCancelled && onOpenSquadSplit && (
             <button
               type="button"
-              onClick={onViewAllPasses}
-              className="flex-1 h-11 rounded-xl border border-[#E5E7EB] bg-white text-sm font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+              onClick={() => onOpenSquadSplit(booking)}
+              className="w-full h-11 rounded-xl border border-[#111827] bg-white text-sm font-semibold text-[#111827] hover:bg-[#F8F9FA] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              View All Passes
+              <Users className="w-4 h-4" aria-hidden="true" />
+              <span>Split Bill &amp; Share UPI with Squad</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 h-11 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] transition-colors cursor-pointer"
-          >
-            Done
-          </button>
+          <div className="flex items-center gap-3">
+            {onViewAllPasses && (
+              <button
+                type="button"
+                onClick={onViewAllPasses}
+                className="flex-1 h-11 rounded-xl border border-[#E5E7EB] bg-white text-sm font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+              >
+                View All Passes
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 h-11 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] transition-colors cursor-pointer"
+            >
+              Done
+            </button>
+          </div>
         </div>
       </div>
     </div>

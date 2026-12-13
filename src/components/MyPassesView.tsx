@@ -1,5 +1,5 @@
-import { ArrowRight, QrCode } from 'lucide-react';
-import type { Booking } from '../types/wasdo';
+import { ArrowRight, QrCode, Users } from 'lucide-react';
+import type { Booking, SquadSplit } from '../types/wasdo';
 import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
 import { formatDeadlineTime, getBookingNoShowDeadline } from '../lib/weeks';
 import { LoyaltyCardList } from './LoyaltyCard';
@@ -7,7 +7,11 @@ import { LoyaltyCardList } from './LoyaltyCard';
 interface MyPassesViewProps {
   bookings: Booking[];
   loyaltyCards?: CafeLoyaltyCardEntry[];
+  squadSplits?: SquadSplit[];
+  currentUserUid?: string;
   onOpenPass: (booking: Booking) => void;
+  onOpenSquadSplitForBooking?: (booking: Booking) => void;
+  onOpenSquadSplit?: (split: SquadSplit) => void;
   onExploreCafes: () => void;
 }
 
@@ -28,7 +32,11 @@ const SNACK_TEXT: Record<Booking['snackStatus'], string> = {
 export function MyPassesView({
   bookings,
   loyaltyCards,
+  squadSplits = [],
+  currentUserUid,
   onOpenPass,
+  onOpenSquadSplitForBooking,
+  onOpenSquadSplit,
   onExploreCafes,
 }: MyPassesViewProps) {
   return (
@@ -56,6 +64,56 @@ export function MyPassesView({
         <div className="mt-6">
           <LoyaltyCardList cards={loyaltyCards} />
         </div>
+      )}
+
+      {squadSplits.length > 0 && onOpenSquadSplit && (
+        <section className="mt-6 space-y-3" aria-label="Squad UPI splits">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-[#111827] flex items-center gap-1.5">
+              <Users className="w-4 h-4" aria-hidden="true" />
+              <span>Squad UPI Splits ({squadSplits.length})</span>
+            </h2>
+            <span className="text-xs text-[#6B7280]">
+              Shared invites &amp; friend payments
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {squadSplits.map((split) => (
+              <button
+                key={split.id}
+                type="button"
+                onClick={() => onOpenSquadSplit(split)}
+                className="p-4 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl text-left hover:border-[#111827] transition-colors cursor-pointer space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-mono text-[#6B7280] tabular-nums">
+                    {split.status === 'settled'
+                      ? 'Settled'
+                      : split.status === 'cancelled'
+                        ? 'Cancelled'
+                        : 'Open'}{' '}
+                    · {split.memberIds.length}/{split.squadSize} joined
+                  </span>
+                  <span className="font-mono text-sm font-bold text-[#111827] tabular-nums">
+                    ₹{split.perPersonAmount.toFixed(2)} each
+                  </span>
+                </div>
+                <p className="text-sm font-semibold text-[#111827] truncate">
+                  {split.cafeName}
+                </p>
+                <p className="text-xs text-[#4B5563] font-mono truncate tabular-nums">
+                  {split.date} · {split.timeSlot} · Total ₹{split.totalAmount}
+                </p>
+                <p className="text-[11px] text-[#6B7280] truncate">
+                  {split.creatorId === currentUserUid
+                    ? 'Created by you'
+                    : `Host: ${split.creatorName}`}{' '}
+                  · {split.splitTargetMode === 'host' ? 'Host UPI' : 'Cafe UPI'}
+                </p>
+              </button>
+            ))}
+          </div>
+        </section>
       )}
 
       {bookings.length === 0 ? (
@@ -167,11 +225,27 @@ export function MyPassesView({
                       </p>
                     )}
                   </div>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111827]">
-                    <QrCode className="w-3.5 h-3.5" />
-                    <span>Open Pass</span>
-                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {booking.bookingStatus !== 'cancelled' &&
+                      onOpenSquadSplitForBooking && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSquadSplitForBooking(booking);
+                          }}
+                          className="h-8 px-2.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Users className="w-3 h-3" aria-hidden="true" />
+                          <span>Split UPI</span>
+                        </button>
+                      )}
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#111827]">
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>Open Pass</span>
+                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
                 </div>
               </div>
             </article>

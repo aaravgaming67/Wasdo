@@ -27,6 +27,8 @@ export interface ConsoleOption {
   id: string;
   name: string;
   pricePerHour: number;
+  extraPlayerPricePerHour?: number;
+  maxPlayersPerConsole?: number;
   count: number;
 }
 
@@ -170,6 +172,48 @@ export interface WeeklySettlement {
   feeAmount: number;
   utr: string;
   status: 'submitted' | 'verified';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SquadSplitTargetMode = 'cafe' | 'host';
+export type SquadSplitStatus = 'open' | 'settled' | 'cancelled';
+export type SquadShareStatus = 'pending' | 'paid';
+
+export interface SquadSplit {
+  id: string;
+  creatorId: string;
+  creatorName: string;
+  bookingId?: string;
+  passCode?: string;
+  cafeId: string;
+  cafeName: string;
+  cafeLocation: string;
+  stationLabel: string;
+  seatAssigned: string;
+  date: string;
+  timeSlot: string;
+  durationHours: number;
+  totalAmount: number;
+  squadSize: number;
+  perPersonAmount: number;
+  splitTargetMode: SquadSplitTargetMode;
+  targetUpiId: string;
+  targetPayeeName: string;
+  memberIds: string[];
+  status: SquadSplitStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SquadShare {
+  id: string;
+  squadId: string;
+  userId: string;
+  userName: string;
+  shareAmount: number;
+  paymentStatus: SquadShareStatus;
+  utr?: string;
   createdAt: string;
   updatedAt: string;
 }

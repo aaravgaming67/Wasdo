@@ -48,6 +48,7 @@ export interface PendingBookingDraft {
   cafePayoutAmount: number;
   platformFee: number;
   totalAmount: number;
+  suggestedSquadSize?: number;
   initialPayOption?: 'pay_at_cafe' | 'direct_upi';
 }
 
@@ -56,6 +57,9 @@ interface FloorStation {
   type: 'pc' | 'console';
   label: string;
   pricePerHour: number;
+  basePricePerHour: number;
+  extraPlayerPricePerHour: number;
+  maxPlayersPerConsole: number;
   consoleId?: string;
 }
 
@@ -143,6 +147,12 @@ export function CafeDetailBooking({
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>('06:00 PM');
   const [durationHours, setDurationHours] = useState<number>(2);
   const [selectedSeatCodes, setSelectedSeatCodes] = useState<string[]>([]);
+  const [consolePlayersBySeat, setConsolePlayersBySeat] = useState<
+    Record<string, number>
+  >({});
+  const [defaultPlayersByConsoleId, setDefaultPlayersByConsoleId] = useState<
+    Record<string, number>
+  >({});
 
   const [snackQuantities, setSnackQuantities] = useState<Record<string, number>>({});
   const [claimedLoyaltySnackId, setClaimedLoyaltySnackId] = useState<string | null>(null);
@@ -203,6 +213,7 @@ export function CafeDetailBooking({
   useEffect(() => {
     setActivePhotoIndex(0);
     setShowSpecsProof(false);
+    setDefaultPlayersByConsoleId({});
   }, [cafe.id]);
 
   const safePhotoIndex =
@@ -223,18 +234,21 @@ export function CafeDetailBooking({
     }
   };
 
-  // Build PC Zone stations (cap floor map visually cleanly up to 36 while showing full count)
+  // Build full PC Zone stations matching registered pcCount (up to 500)
   const pcStations: FloorStation[] = useMemo(() => {
-    const count = Math.max(1, Math.min(40, cafe.pcSpecs.pcCount));
+    const count = Math.max(1, Math.min(500, cafe.pcSpecs.pcCount));
     return Array.from({ length: count }, (_, idx) => ({
       code: `PC-${String(idx + 1).padStart(2, '0')}`,
       type: 'pc' as const,
       label: `Gaming PC (${cafe.pcSpecs.gpu} · ${cafe.pcSpecs.monitorHz}Hz)`,
       pricePerHour: cafe.hourlyPcPrice,
+      basePricePerHour: cafe.hourlyPcPrice,
+      extraPlayerPricePerHour: 0,
+      maxPlayersPerConsole: 1,
     }));
   }, [cafe]);
 
-  // Build Console Pods grouped by console type (only if cafe has consoles)
+  // Build full Console Stations grouped by console type (up to 50 per console type)
   const consoleGroups = useMemo(() => {
     if (!hasConsoles) return [];
     const usedPrefixes = new Map<string, number>();
@@ -244,14 +258,19 @@ export function CafeDetailBooking({
       const seenCount = usedPrefixes.get(basePrefix) || 0;
       usedPrefixes.set(basePrefix, seenCount + 1);
       const prefix = seenCount > 0 ? `${basePrefix}${seenCount + 1}` : basePrefix;
+      const extraRate = Math.max(0, Math.round(con.extraPlayerPricePerHour ?? 0));
+      const maxPlayers = Math.max(1, Math.min(8, Math.round(con.maxPlayersPerConsole ?? 4)));
 
       const pods: FloorStation[] = Array.from(
-        { length: Math.max(1, Math.min(16, con.count)) },
+        { length: Math.max(1, Math.min(50, con.count)) },
         (_, idx) => ({
           code: `${prefix}-${String(idx + 1).padStart(2, '0')}`,
           type: 'console' as const,
           label: con.name,
           pricePerHour: con.pricePerHour,
+          basePricePerHour: con.pricePerHour,
+          extraPlayerPricePerHour: extraRate,
+          maxPlayersPerConsole: maxPlayers,
           consoleId: con.id,
         })
       );
@@ -309,22 +328,85 @@ export function CafeDetailBooking({
   const handleDateChange = (iso: string) => {
     setSelectedDate(iso);
     setSelectedSeatCodes([]);
+    setConsolePlayersBySeat({});
   };
 
   const handleSlotChange = (slot: string) => {
     setSelectedTimeSlot(slot);
     setSelectedSeatCodes([]);
+    setConsolePlayersBySeat({});
   };
 
   const toggleSeat = (code: string) => {
     if (occupiedSeats.has(code)) return;
-    setSelectedSeatCodes((prev) =>
-      prev.includes(code)
-        ? prev.filter((c) => c !== code)
-        : prev.length < 8
-          ? [...prev, code]
-          : prev
-    );
+    setSelectedSeatCodes((prev) => {
+      const exists = prev.includes(code);
+      if (exists) {
+        return prev.filter((c) => c !== code);
+      }
+      if (prev.length >= 8) return prev;
+      const st = stationLookup.get(code);
+      if (st?.type === 'console') {
+        const groupDefault = st.consoleId
+          ? (defaultPlayersByConsoleId[st.consoleId] ?? 1)
+          : 1;
+        setConsolePlayersBySeat((p) => ({
+          ...p,
+          [code]: Math.max(
+            1,
+            Math.min(st.maxPlayersPerConsole, p[code] ?? groupDefault)
+          ),
+        }));
+      }
+      return [...prev, code];
+    });
+  };
+
+  const setConsolePlayers = (code: string, maxPlayers: number, nextPlayers: number) => {
+    const clamped = Math.max(1, Math.min(maxPlayers, nextPlayers));
+    setConsolePlayersBySeat((prev) => ({
+      ...prev,
+      [code]: clamped,
+    }));
+  };
+
+  const setGroupConsolePlayers = (
+    consoleId: string,
+    maxPlayers: number,
+    nextPlayers: number
+  ) => {
+    const clamped = Math.max(1, Math.min(maxPlayers, nextPlayers));
+    setDefaultPlayersByConsoleId((prev) => ({
+      ...prev,
+      [consoleId]: clamped,
+    }));
+    const matchingPodCodes =
+      consoleGroups
+        .find((g) => g.console.id === consoleId)
+        ?.pods.map((p) => p.code) || [];
+    if (matchingPodCodes.length > 0) {
+      setConsolePlayersBySeat((prev) => {
+        const next = { ...prev };
+        for (const podCode of matchingPodCodes) {
+          if (selectedSeatCodes.includes(podCode)) {
+            next[podCode] = clamped;
+          }
+        }
+        return next;
+      });
+    }
+  };
+
+  const getStationPlayerCount = (st: FloorStation): number => {
+    if (st.type !== 'console') return 1;
+    const raw = consolePlayersBySeat[st.code] ?? 1;
+    return Math.max(1, Math.min(st.maxPlayersPerConsole, raw));
+  };
+
+  const getStationEffectiveHourly = (st: FloorStation): number => {
+    if (st.type !== 'console') return st.basePricePerHour;
+    const players = getStationPlayerCount(st);
+    return st.basePricePerHour + (players - 1) * st.extraPlayerPricePerHour;
   };
 
   const selectedStations: FloorStation[] = useMemo(
@@ -335,7 +417,20 @@ export function CafeDetailBooking({
     [selectedSeatCodes, stationLookup]
   );
 
-  const hourlySum = selectedStations.reduce((sum, s) => sum + s.pricePerHour, 0);
+  const selectedConsoleStations = useMemo(
+    () => selectedStations.filter((s) => s.type === 'console'),
+    [selectedStations]
+  );
+
+  const totalSquadPlayers = selectedStations.reduce(
+    (sum, s) => sum + getStationPlayerCount(s),
+    0
+  );
+
+  const hourlySum = selectedStations.reduce(
+    (sum, s) => sum + getStationEffectiveHourly(s),
+    0
+  );
   const stationSubtotal = hourlySum * durationHours;
 
   const cartSnacks: CartSnackItem[] = useMemo(() => {
@@ -414,17 +509,46 @@ export function CafeDetailBooking({
   } => {
     const hasPc = selectedStations.some((s) => s.type === 'pc');
     const hasCon = selectedStations.some((s) => s.type === 'console');
-    const uniqueLabels = Array.from(new Set(selectedStations.map((s) => s.label)));
+    const pcLabels = Array.from(
+      new Set(selectedStations.filter((s) => s.type === 'pc').map((s) => s.label))
+    );
+    const consoleSts = selectedStations.filter((s) => s.type === 'console');
+
+    const consoleLabels: string[] = [];
+    if (consoleSts.length === 1) {
+      const st = consoleSts[0];
+      const pCount = getStationPlayerCount(st);
+      consoleLabels.push(
+        `${st.label} (${pCount} ${pCount === 1 ? 'player' : 'players'})`
+      );
+    } else if (consoleSts.length > 1) {
+      const sameLabel = consoleSts.every((s) => s.label === consoleSts[0].label);
+      const samePlayers = consoleSts.every(
+        (s) => getStationPlayerCount(s) === getStationPlayerCount(consoleSts[0])
+      );
+      if (sameLabel && samePlayers) {
+        const pCount = getStationPlayerCount(consoleSts[0]);
+        consoleLabels.push(
+          `${consoleSts[0].label} (${pCount} ${pCount === 1 ? 'player' : 'players'}/console)`
+        );
+      } else {
+        for (const st of consoleSts) {
+          consoleLabels.push(`${st.code} ${st.label} (${getStationPlayerCount(st)}P)`);
+        }
+      }
+    }
+
+    const combined = [...pcLabels, ...consoleLabels].join(' + ').slice(0, 120);
 
     if (hasPc && hasCon) {
       return {
         stationType: 'mixed',
-        stationLabel: uniqueLabels.join(' + '),
+        stationLabel: combined,
       };
     }
     return {
       stationType: hasCon ? 'console' : 'pc',
-      stationLabel: uniqueLabels.join(' + '),
+      stationLabel: combined,
     };
   };
 
@@ -499,6 +623,7 @@ export function CafeDetailBooking({
       cafePayoutAmount,
       platformFee,
       totalAmount,
+      suggestedSquadSize: Math.max(2, Math.min(8, totalSquadPlayers || selectedStations.length)),
       initialPayOption,
     };
 
@@ -705,6 +830,34 @@ export function CafeDetailBooking({
                 </div>
               </dl>
 
+              {hasConsoles && cafe.consoles.length > 0 && (
+                <div className="mt-3 pt-3 border-t border-[#E5E7EB] space-y-1.5">
+                  <p className="text-xs font-semibold text-[#111827]">
+                    Console Stations &amp; Extra Controller Rates
+                  </p>
+                  <div className="space-y-1">
+                    {cafe.consoles.map((con) => {
+                      const extra = con.extraPlayerPricePerHour ?? 0;
+                      const maxP = con.maxPlayersPerConsole ?? 4;
+                      return (
+                        <div
+                          key={con.id}
+                          className="flex flex-wrap items-baseline justify-between gap-2 text-xs"
+                        >
+                          <span className="font-medium text-[#374151]">
+                            {con.name} ({con.count} {con.count === 1 ? 'console' : 'consoles'} · max {maxP}P)
+                          </span>
+                          <span className="font-mono font-semibold text-[#111827] tabular-nums">
+                            ₹{con.pricePerHour}/hr (1P)
+                            {extra > 0 ? ` · +₹${extra}/hr extra controller` : ''}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {cafe.specsProofImageUrl && (
                 <div className="mt-3 pt-3 border-t border-[#E5E7EB] space-y-2">
                   <button
@@ -893,7 +1046,7 @@ export function CafeDetailBooking({
                 <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pb-2.5 border-b border-[#E5E7EB]">
                   <div className="flex items-baseline gap-2">
                     <h3 className="text-sm font-semibold text-[#111827]">
-                      PC Zone
+                      PC Zone ({pcStations.length} {pcStations.length === 1 ? 'PC' : 'PCs'})
                     </h3>
                     <span className="text-xs text-[#6B7280]">
                       {cafe.pcSpecs.gpu} · {cafe.pcSpecs.monitorHz}Hz
@@ -945,67 +1098,225 @@ export function CafeDetailBooking({
                 </div>
               </div>
 
-              {/* CONSOLE PODS — Strictly only rendered if cafe has consoles */}
+              {/* CONSOLE STATIONS — Strictly only rendered if cafe has consoles */}
               {hasConsoles && consoleGroups.length > 0 && (
                 <div className="space-y-4 pt-2 border-t border-[#E5E7EB]">
-                  <h3 className="text-sm font-semibold text-[#111827]">
-                    Console Pods
-                  </h3>
+                  <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                    <h3 className="text-sm font-semibold text-[#111827]">
+                      Console Stations ({consoleGroups.reduce((sum, g) => sum + g.pods.length, 0)} Total)
+                    </h3>
+                    <p className="text-xs text-[#6B7280]">
+                      Choose how many players (controllers) will share one console, then select your console(s)
+                    </p>
+                  </div>
 
                   <div className="space-y-4">
-                    {consoleGroups.map(({ console: con, pods }) => (
-                      <div key={con.id} className="space-y-2.5">
-                        <div className="flex items-baseline justify-between gap-2 text-xs">
-                          <span className="font-medium text-[#374151]">
-                            {con.name}
-                          </span>
-                          <span className="font-mono font-semibold text-[#111827] tabular-nums">
-                            ₹{con.pricePerHour}/hr per pod
-                          </span>
-                        </div>
+                    {consoleGroups.map(({ console: con, pods }) => {
+                      const extraRate = Math.max(
+                        0,
+                        Math.round(con.extraPlayerPricePerHour ?? 0)
+                      );
+                      const maxP = Math.max(
+                        1,
+                        Math.min(8, Math.round(con.maxPlayersPerConsole ?? 4))
+                      );
+                      const groupPlayers = Math.max(
+                        1,
+                        Math.min(maxP, defaultPlayersByConsoleId[con.id] ?? 1)
+                      );
+                      const groupHourly =
+                        con.pricePerHour + (groupPlayers - 1) * extraRate;
+                      const groupChoices = Array.from(
+                        { length: maxP },
+                        (_, idx) => idx + 1
+                      );
 
-                        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
-                          {pods.map((pod) => {
-                            const isBooked = occupiedSeats.has(pod.code);
-                            const isSelected = selectedSeatCodes.includes(pod.code);
+                      return (
+                        <div key={con.id} className="space-y-2.5">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                            <span className="font-medium text-[#374151]">
+                              {con.name} ({pods.length} {pods.length === 1 ? 'console' : 'consoles'})
+                            </span>
+                            <span className="font-mono font-semibold text-[#111827] tabular-nums">
+                              ₹{con.pricePerHour}/hr (1P)
+                              {extraRate > 0
+                                ? ` · +₹${extraRate}/hr per extra controller`
+                                : ''}
+                              {` · Max ${maxP}P`}
+                            </span>
+                          </div>
 
-                            return (
-                              <button
-                                key={pod.code}
-                                type="button"
-                                disabled={isBooked}
-                                onClick={() => toggleSeat(pod.code)}
-                                aria-pressed={isSelected}
-                                aria-label={`${pod.code} ${con.name} ${
-                                  isBooked
-                                    ? 'Booked'
-                                    : isSelected
-                                      ? 'Selected'
-                                      : `Available ₹${pod.pricePerHour} per hour`
-                                }`}
-                                className={`min-h-[64px] px-3 py-2.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all ${
-                                  isBooked
-                                    ? 'bg-[#E5E7EB] border-[#D1D5DB] text-[#9CA3AF] cursor-not-allowed'
-                                    : isSelected
-                                      ? 'bg-[#111827] border-[#111827] text-white cursor-pointer active:scale-[0.97]'
-                                      : 'bg-white border-[#111827] text-[#111827] hover:bg-[#F3F4F6] cursor-pointer active:scale-[0.97]'
-                                }`}
-                              >
-                                <Gamepad2 className="w-4 h-4" strokeWidth={1.75} />
-                                <span
-                                  className={`font-mono text-xs font-semibold tabular-nums leading-none ${
-                                    isBooked ? 'line-through' : ''
+                          {maxP > 1 && (
+                            <div className="p-3 bg-white border border-[#E5E7EB] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                              <div>
+                                <p className="text-xs font-medium text-[#111827]">
+                                  Players sharing 1 {con.name} console
+                                </p>
+                                <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                                  Selected: {groupPlayers}P = ₹{groupHourly}/hr per console
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {groupChoices.map((cnt) => {
+                                  const active = groupPlayers === cnt;
+                                  const rateForCount =
+                                    con.pricePerHour + (cnt - 1) * extraRate;
+                                  return (
+                                    <button
+                                      key={cnt}
+                                      type="button"
+                                      onClick={() =>
+                                        setGroupConsolePlayers(con.id, maxP, cnt)
+                                      }
+                                      className={`min-h-[34px] px-2.5 py-1 rounded-lg border font-mono text-xs transition-colors cursor-pointer tabular-nums ${
+                                        active
+                                          ? 'bg-[#111827] text-white border-[#111827] font-semibold'
+                                          : 'bg-[#F8F9FA] text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                                      }`}
+                                    >
+                                      {cnt}P · ₹{rateForCount}/hr
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                            {pods.map((pod) => {
+                              const isBooked = occupiedSeats.has(pod.code);
+                              const isSelected = selectedSeatCodes.includes(pod.code);
+                              const players = isSelected
+                                ? getStationPlayerCount(pod)
+                                : groupPlayers;
+                              const effectiveHourly =
+                                pod.basePricePerHour +
+                                (players - 1) * pod.extraPlayerPricePerHour;
+
+                              return (
+                                <button
+                                  key={pod.code}
+                                  type="button"
+                                  disabled={isBooked}
+                                  onClick={() => toggleSeat(pod.code)}
+                                  aria-pressed={isSelected}
+                                  aria-label={`${pod.code} ${con.name} ${
+                                    isBooked
+                                      ? 'Booked'
+                                      : isSelected
+                                        ? `Selected ${players} players ₹${effectiveHourly} per hour`
+                                        : `Available ${players} players ₹${effectiveHourly} per hour`
+                                  }`}
+                                  className={`min-h-[68px] px-3 py-2.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all ${
+                                    isBooked
+                                      ? 'bg-[#E5E7EB] border-[#D1D5DB] text-[#9CA3AF] cursor-not-allowed'
+                                      : isSelected
+                                        ? 'bg-[#111827] border-[#111827] text-white cursor-pointer active:scale-[0.97]'
+                                        : 'bg-white border-[#111827] text-[#111827] hover:bg-[#F3F4F6] cursor-pointer active:scale-[0.97]'
                                   }`}
                                 >
-                                  {pod.code}
-                                </span>
-                              </button>
-                            );
-                          })}
+                                  <Gamepad2 className="w-4 h-4" strokeWidth={1.75} />
+                                  <span
+                                    className={`font-mono text-xs font-semibold tabular-nums leading-none ${
+                                      isBooked ? 'line-through' : ''
+                                    }`}
+                                  >
+                                    {pod.code}
+                                  </span>
+                                  {!isBooked && (
+                                    <span
+                                      className={`font-mono text-[10px] tabular-nums leading-none ${
+                                        isSelected ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                                      }`}
+                                    >
+                                      {players}P · ₹{effectiveHourly}/hr
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
+
+                  {/* Interactive Player / Controller Selector for Selected Console Pods */}
+                  {selectedConsoleStations.length > 0 && (
+                    <div className="p-4 bg-white border border-[#111827] rounded-xl space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                        <p className="text-xs sm:text-sm font-semibold text-[#111827]">
+                          Players &amp; Controllers on Selected Consoles
+                        </p>
+                        <p className="text-[11px] text-[#6B7280]">
+                          Choose how many people are sharing each selected console
+                        </p>
+                      </div>
+
+                      <div className="space-y-3">
+                        {selectedConsoleStations.map((pod) => {
+                          const players = getStationPlayerCount(pod);
+                          const effectiveHourly = getStationEffectiveHourly(pod);
+                          const playerChoices = Array.from(
+                            { length: pod.maxPlayersPerConsole },
+                            (_, idx) => idx + 1
+                          );
+
+                          return (
+                            <div
+                              key={pod.code}
+                              className="p-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            >
+                              <div>
+                                <p className="text-xs sm:text-sm font-semibold text-[#111827]">
+                                  <span className="font-mono">{pod.code}</span> · {pod.label}
+                                </p>
+                                <p className="text-[11px] font-mono text-[#6B7280] tabular-nums mt-0.5">
+                                  1P ₹{pod.basePricePerHour}/hr
+                                  {pod.extraPlayerPricePerHour > 0
+                                    ? ` + ${players - 1} extra × ₹${pod.extraPlayerPricePerHour}/hr`
+                                    : ''}{' '}
+                                  ={' '}
+                                  <strong className="text-[#111827]">
+                                    ₹{effectiveHourly}/hr
+                                  </strong>
+                                </p>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {playerChoices.map((count) => {
+                                  const active = players === count;
+                                  const optionHourly =
+                                    pod.basePricePerHour +
+                                    (count - 1) * pod.extraPlayerPricePerHour;
+                                  return (
+                                    <button
+                                      key={count}
+                                      type="button"
+                                      onClick={() =>
+                                        setConsolePlayers(
+                                          pod.code,
+                                          pod.maxPlayersPerConsole,
+                                          count
+                                        )
+                                      }
+                                      className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors cursor-pointer tabular-nums ${
+                                        active
+                                          ? 'bg-[#111827] text-white border-[#111827] font-semibold'
+                                          : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                                      }`}
+                                    >
+                                      {count}P · ₹{optionHourly}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1417,20 +1728,32 @@ export function CafeDetailBooking({
                   <p className="text-xs font-medium text-[#6B7280]">
                     Stations ({durationHours} {durationHours === 1 ? 'hr' : 'hrs'})
                   </p>
-                  {selectedStations.map((st) => (
-                    <div
-                      key={st.code}
-                      className="flex items-center justify-between gap-3 text-xs sm:text-sm"
-                    >
-                      <span className="text-[#111827] truncate">
-                        <span className="font-mono font-semibold">{st.code}</span> ·{' '}
-                        {st.type === 'pc' ? 'Gaming PC' : st.label}
-                      </span>
-                      <span className="font-mono text-[#111827] tabular-nums shrink-0">
-                        ₹{st.pricePerHour * durationHours}
-                      </span>
-                    </div>
-                  ))}
+                  {selectedStations.map((st) => {
+                    const players = getStationPlayerCount(st);
+                    const effectiveHourly = getStationEffectiveHourly(st);
+
+                    return (
+                      <div key={st.code} className="space-y-0.5">
+                        <div className="flex items-center justify-between gap-3 text-xs sm:text-sm">
+                          <span className="text-[#111827] truncate">
+                            <span className="font-mono font-semibold">{st.code}</span> ·{' '}
+                            {st.type === 'pc'
+                              ? 'Gaming PC'
+                              : `${st.label} (${players} ${players === 1 ? 'player' : 'players'})`}
+                          </span>
+                          <span className="font-mono text-[#111827] tabular-nums shrink-0">
+                            ₹{effectiveHourly * durationHours}
+                          </span>
+                        </div>
+                        {st.type === 'console' && players > 1 && (
+                          <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                            Base ₹{st.basePricePerHour}/hr + {players - 1} extra × ₹
+                            {st.extraPlayerPricePerHour}/hr = ₹{effectiveHourly}/hr
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {cartSnacks.length > 0 && (
@@ -1543,12 +1866,21 @@ export function CafeDetailBooking({
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
             <div className="min-w-0">
               <p className="font-mono text-xs sm:text-sm font-semibold text-[#111827] truncate tabular-nums">
-                {selectedSeatCodes.join(', ')}
+                {selectedStations
+                  .map((s) =>
+                    s.type === 'console'
+                      ? `${s.code} (${getStationPlayerCount(s)}P)`
+                      : s.code
+                  )
+                  .join(', ')}
               </p>
               <p className="text-xs text-[#6B7280] tabular-nums">
                 {selectedSeatCodes.length}{' '}
-                {selectedSeatCodes.length === 1 ? 'station' : 'stations'} ·{' '}
-                {durationHours} {durationHours === 1 ? 'hr' : 'hrs'} ·{' '}
+                {selectedSeatCodes.length === 1 ? 'station' : 'stations'}
+                {selectedConsoleStations.length > 0
+                  ? ` · ${totalSquadPlayers} ${totalSquadPlayers === 1 ? 'player' : 'players'}`
+                  : ''}{' '}
+                · {durationHours} {durationHours === 1 ? 'hr' : 'hrs'} ·{' '}
                 <span className="font-mono font-semibold text-[#111827]">
                   ₹{stationSubtotal}
                 </span>

@@ -91,7 +91,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
               <p className="font-mono text-sm font-semibold text-[#111827] tabular-nums">
                 Live Seat Map
               </p>
-              <p className="text-[#6B7280] mt-0.5">PC zones &amp; console pods</p>
+              <p className="text-[#6B7280] mt-0.5">PC zones &amp; console setups</p>
             </div>
             <div>
               <p className="font-mono text-sm font-semibold text-[#111827] tabular-nums">

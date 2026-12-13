@@ -7,6 +7,7 @@ interface AdminSeatMapViewProps {
   cafeBookings: Booking[];
   onUpdateBookingStatus: (bookingId: string, status: BookingStatus) => Promise<void>;
   onToggleCafeBalanceSettled: (bookingId: string, settled: boolean) => Promise<void>;
+  onEditConsoleRates?: () => void;
 }
 
 const TIME_SLOTS = [
@@ -82,6 +83,7 @@ export function AdminSeatMapView({
   cafeBookings,
   onUpdateBookingStatus,
   onToggleCafeBalanceSettled,
+  onEditConsoleRates,
 }: AdminSeatMapViewProps) {
   const upcomingDays = useMemo(() => getUpcomingDays(7), []);
   const hasConsoles = cafe.hasConsoles && cafe.consoles.length > 0;
@@ -136,9 +138,9 @@ export function AdminSeatMapView({
     return map;
   }, [activeBookings, selectedDate, selectedTimeSlot]);
 
-  // Build exact same PC Zone seats as gamer floor map
+  // Build exact same full PC Zone seats as gamer floor map (up to 500)
   const pcStations = useMemo(() => {
-    const count = Math.max(1, Math.min(40, cafe.pcSpecs.pcCount));
+    const count = Math.max(1, Math.min(500, cafe.pcSpecs.pcCount));
     return Array.from({ length: count }, (_, idx) => ({
       code: `PC-${String(idx + 1).padStart(2, '0')}`,
       label: `Gaming PC (${cafe.pcSpecs.gpu} · ${cafe.pcSpecs.monitorHz}Hz)`,
@@ -146,7 +148,7 @@ export function AdminSeatMapView({
     }));
   }, [cafe]);
 
-  // Build exact same Console Pods as gamer floor map
+  // Build exact same full Console Stations as gamer floor map (up to 50 per type)
   const consoleGroups = useMemo(() => {
     if (!hasConsoles) return [];
     const usedPrefixes = new Map<string, number>();
@@ -158,7 +160,7 @@ export function AdminSeatMapView({
         seenCount > 0 ? `${basePrefix}${seenCount + 1}` : basePrefix;
 
       const pods = Array.from(
-        { length: Math.max(1, Math.min(16, con.count)) },
+        { length: Math.max(1, Math.min(50, con.count)) },
         (_, idx) => ({
           code: `${prefix}-${String(idx + 1).padStart(2, '0')}`,
           label: con.name,
@@ -200,7 +202,7 @@ export function AdminSeatMapView({
               Live Station Occupancy
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5">
-              Pick a date and time slot to see which PCs and console pods are
+              Pick a date and time slot to see which PCs and consoles are
               booked or available. Tap any booked seat to manage check-in or
               counter payment.
             </p>
@@ -360,8 +362,22 @@ export function AdminSeatMapView({
         </div>
 
         {/* Console Pods (only if cafe offers consoles) */}
-        {consoleGroups.length > 0 && (
+        {consoleGroups.length > 0 ? (
           <div className="pt-5 border-t border-[#E5E7EB] space-y-5">
+            {onEditConsoleRates && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[#6B7280]">
+                  Console Stations &amp; Extra Controller Pricing
+                </p>
+                <button
+                  type="button"
+                  onClick={onEditConsoleRates}
+                  className="text-xs font-semibold text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
+                >
+                  Edit Console &amp; Extra Player Rates
+                </button>
+              </div>
+            )}
             {consoleGroups.map((group) => (
               <div key={group.console.id} className="space-y-3">
                 <div className="flex items-baseline justify-between gap-2">
@@ -369,11 +385,14 @@ export function AdminSeatMapView({
                     <Gamepad2 className="w-4 h-4" />
                     <span>
                       {group.console.name} ({group.pods.length}{' '}
-                      {group.pods.length === 1 ? 'Pod' : 'Pods'})
+                      {group.pods.length === 1 ? 'Console' : 'Consoles'})
                     </span>
                   </h3>
                   <span className="text-xs text-[#6B7280] font-mono tabular-nums">
                     ₹{group.console.pricePerHour}/hr
+                    {(group.console.extraPlayerPricePerHour ?? 0) > 0
+                      ? ` · +₹${group.console.extraPlayerPricePerHour}/extra player (max ${group.console.maxPlayersPerConsole ?? 4}P)`
+                      : ` (max ${group.console.maxPlayersPerConsole ?? 4}P)`}
                   </span>
                 </div>
 
@@ -420,6 +439,21 @@ export function AdminSeatMapView({
               </div>
             ))}
           </div>
+        ) : (
+          onEditConsoleRates && (
+            <div className="pt-4 border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-[#6B7280]">
+                No console setups configured yet (listed as PC-only).
+              </p>
+              <button
+                type="button"
+                onClick={onEditConsoleRates}
+                className="text-xs font-semibold text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
+              >
+                + Add Consoles &amp; Controller Rates
+              </button>
+            </div>
+          )
         )}
       </div>
 
@@ -449,7 +483,7 @@ export function AdminSeatMapView({
                   </span>
                 </h3>
                 <p className="text-xs text-[#374151] font-mono tabular-nums">
-                  Seats: {inspectedBooking.seatAssigned} ·{' '}
+                  {inspectedBooking.stationLabel} · Seats: {inspectedBooking.seatAssigned} ·{' '}
                   {inspectedBooking.timeSlot} ({inspectedBooking.durationHours}h)
                 </p>
                 {inspectedBooking.snacks.length > 0 && (

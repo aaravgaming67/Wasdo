@@ -240,6 +240,68 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSquadSplit(data) {
+      return data.keys().hasAll([
+          'id', 'creatorId', 'creatorName', 'cafeId', 'cafeName', 'cafeLocation',
+          'stationLabel', 'seatAssigned', 'date', 'timeSlot', 'durationHours',
+          'totalAmount', 'squadSize', 'perPersonAmount', 'splitTargetMode',
+          'targetUpiId', 'targetPayeeName', 'memberIds', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'creatorId', 'creatorName', 'bookingId', 'passCode',
+          'cafeId', 'cafeName', 'cafeLocation', 'stationLabel', 'seatAssigned',
+          'date', 'timeSlot', 'durationHours', 'totalAmount', 'squadSize',
+          'perPersonAmount', 'splitTargetMode', 'targetUpiId', 'targetPayeeName',
+          'memberIds', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.creatorId) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 120 &&
+        (!('bookingId' in data) || isValidId(data.bookingId)) &&
+        (!('passCode' in data) || (data.passCode is string && data.passCode.size() >= 4 && data.passCode.size() <= 32)) &&
+        isValidId(data.cafeId) &&
+        data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 120 &&
+        data.cafeLocation is string && data.cafeLocation.size() >= 1 && data.cafeLocation.size() <= 180 &&
+        data.stationLabel is string && data.stationLabel.size() >= 1 && data.stationLabel.size() <= 120 &&
+        data.seatAssigned is string && data.seatAssigned.size() >= 1 && data.seatAssigned.size() <= 240 &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.timeSlot is string && data.timeSlot.size() >= 3 && data.timeSlot.size() <= 32 &&
+        data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 24 &&
+        data.totalAmount is number && data.totalAmount >= 5 && data.totalAmount <= 1000005 &&
+        data.squadSize is number && data.squadSize >= 2 && data.squadSize <= 12 &&
+        data.perPersonAmount is number && data.perPersonAmount >= 1 && data.perPersonAmount <= 1000005 &&
+        data.splitTargetMode in ['cafe', 'host'] &&
+        data.targetUpiId is string && data.targetUpiId.size() >= 5 && data.targetUpiId.size() <= 100 &&
+        data.targetUpiId.matches('^[a-zA-Z0-9._\\-]{2,64}@[a-zA-Z0-9]{2,32}$') &&
+        data.targetPayeeName is string && data.targetPayeeName.size() >= 1 && data.targetPayeeName.size() <= 120 &&
+        data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 12 &&
+        data.memberIds[0] is string &&
+        data.status in ['open', 'settled', 'cancelled'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSquadShare(data) {
+      return data.keys().hasAll([
+          'id', 'squadId', 'userId', 'userName', 'shareAmount', 'paymentStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'squadId', 'userId', 'userName', 'shareAmount', 'paymentStatus',
+          'utr', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.squadId) &&
+        isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.shareAmount is number && data.shareAmount >= 1 && data.shareAmount <= 1000005 &&
+        data.paymentStatus in ['pending', 'paid'] &&
+        (!('utr' in data) || (data.utr is string && data.utr.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection: /admins/{adminId}
     // =========================================================================
@@ -536,6 +598,129 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() && isValidId(settlementId);
+    }
+
+    // =========================================================================
+    // Collection: /squadSplits/{squadId} (Zero-PII Squad Bill Split & UPI Share)
+    // =========================================================================
+    match /squadSplits/{squadId} {
+      allow get: if isSignedIn() && isValidId(squadId);
+      allow list: if isSignedIn() && (
+        resource.data.creatorId == request.auth.uid ||
+        request.auth.uid in resource.data.memberIds ||
+        isAdmin()
+      );
+
+      allow create: if isVerified() &&
+        isValidId(squadId) &&
+        isValidSquadSplit(incoming()) &&
+        incoming().id == squadId &&
+        incoming().creatorId == request.auth.uid &&
+        request.auth.uid in incoming().memberIds &&
+        incoming().memberIds.size() == 1 &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/cafes/$(incoming().cafeId));
+
+      allow update: if isVerified() &&
+        isValidId(squadId) &&
+        isValidSquadSplit(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().cafeId == existing().cafeId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (
+            (existing().status == 'open' && (
+              (
+                existing().creatorId == request.auth.uid &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'squadSize', 'perPersonAmount', 'splitTargetMode',
+                  'targetUpiId', 'targetPayeeName', 'bookingId', 'passCode',
+                  'status', 'updatedAt'
+                ])
+              ) ||
+              (
+                !(request.auth.uid in existing().memberIds) &&
+                existing().memberIds.size() < existing().squadSize &&
+                incoming().memberIds.size() == existing().memberIds.size() + 1 &&
+                request.auth.uid in incoming().memberIds &&
+                incoming().memberIds.hasAll(existing().memberIds) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'memberIds', 'updatedAt'
+                ])
+              )
+            )) ||
+            (
+              existing().status == 'settled' &&
+              existing().creatorId == request.auth.uid &&
+              incoming().status == 'open' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          )
+        );
+
+      allow delete: if isVerified() &&
+        isValidId(squadId) &&
+        (existing().creatorId == request.auth.uid || isAdmin());
+
+      // =======================================================================
+      // Subcollection: /squadSplits/{squadId}/shares/{userId}
+      // =======================================================================
+      match /shares/{userId} {
+        allow get: if isSignedIn() && isValidId(squadId) && isValidId(userId);
+        allow list: if isSignedIn() && resource.data.squadId == squadId;
+
+        allow create: if isVerified() &&
+          isValidId(squadId) &&
+          isValidId(userId) &&
+          userId == request.auth.uid &&
+          isValidSquadShare(incoming()) &&
+          incoming().id == userId &&
+          incoming().userId == request.auth.uid &&
+          incoming().squadId == squadId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/squadSplits/$(squadId)).data.status == 'open';
+
+        allow update: if isVerified() &&
+          isValidId(squadId) &&
+          isValidId(userId) &&
+          isValidSquadShare(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().squadId == existing().squadId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/squadSplits/$(squadId)).data.status == 'open' &&
+          (
+            isAdmin() ||
+            (
+              existing().userId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'userName', 'shareAmount', 'paymentStatus', 'utr', 'updatedAt'
+              ])
+            ) ||
+            (
+              get(/databases/$(database)/documents/squadSplits/$(squadId)).data.creatorId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'paymentStatus', 'utr', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerified() &&
+          isValidId(squadId) &&
+          isValidId(userId) &&
+          (
+            existing().userId == request.auth.uid ||
+            get(/databases/$(database)/documents/squadSplits/$(squadId)).data.creatorId == request.auth.uid ||
+            isAdmin()
+          );
+      }
     }
   }
 }

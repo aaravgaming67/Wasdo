@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Gamepad2,
   Image as ImageIcon,
   Plus,
   QrCode,
@@ -21,6 +22,7 @@ import type {
   Cafe,
   CafePayoutDetails,
   CafeReview,
+  ConsoleOption,
   OwnerSession,
   SnackCategory,
   SnackItem,
@@ -156,6 +158,22 @@ export function CafeAdminDashboard({
   const [deletingCafe, setDeletingCafe] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
+  // Inline Console Pods & Extra Controller Pricing editor
+  const [editingConsoles, setEditingConsoles] = useState(false);
+  const [consoleDrafts, setConsoleDrafts] = useState<
+    Array<{
+      id: string;
+      name: string;
+      pricePerHour: string;
+      extraPlayerPricePerHour: string;
+      maxPlayersPerConsole: string;
+      count: string;
+    }>
+  >([]);
+  const [savingConsoles, setSavingConsoles] = useState(false);
+  const [consoleEditError, setConsoleEditError] = useState('');
+  const [consoleEditSaved, setConsoleEditSaved] = useState(false);
+
   const activeCafe = useMemo(
     () => ownerCafes.find((c) => c.id === selectedCafeId) || ownerCafes[0],
     [ownerCafes, selectedCafeId]
@@ -204,10 +222,24 @@ export function CafeAdminDashboard({
     setPayoutUpi(p?.upiId || buildSampleCafeUpiId(activeCafe.name));
     setPayoutError('');
     setPayoutSaved(false);
+    setEditingConsoles(false);
+    setConsoleEditError('');
+    setConsoleEditSaved(false);
+    setConsoleDrafts(
+      (activeCafe.consoles || []).map((c) => ({
+        id: c.id,
+        name: c.name,
+        pricePerHour: String(c.pricePerHour),
+        extraPlayerPricePerHour: String(c.extraPlayerPricePerHour ?? 0),
+        maxPlayersPerConsole: String(c.maxPlayersPerConsole ?? 4),
+        count: String(c.count),
+      }))
+    );
   }, [
     activeCafe?.id,
     activeCafe?.name,
     activeCafe?.snacks,
+    activeCafe?.consoles,
     activeCafe?.payoutDetails,
     owner.name,
   ]);
@@ -461,6 +493,69 @@ export function CafeAdminDashboard({
     await onUpdateCafe(updatedCafe);
   };
 
+  const handleSaveConsoles = async () => {
+    setConsoleEditError('');
+    for (const c of consoleDrafts) {
+      if (!c.name.trim()) {
+        setConsoleEditError('Every console must have a name (e.g. PlayStation 5).');
+        return;
+      }
+      const base = Number(c.pricePerHour);
+      if (!Number.isFinite(base) || base <= 0) {
+        setConsoleEditError(`Enter a valid 1-player hourly rate in ₹ for ${c.name.trim()}.`);
+        return;
+      }
+      const extra = Number(c.extraPlayerPricePerHour || '0');
+      if (!Number.isFinite(extra) || extra < 0) {
+        setConsoleEditError(`Extra player / controller rate for ${c.name.trim()} must be ₹0 or more.`);
+        return;
+      }
+      const maxP = Number(c.maxPlayersPerConsole || '4');
+      if (!Number.isFinite(maxP) || maxP < 1 || maxP > 8) {
+        setConsoleEditError(`Max players per console for ${c.name.trim()} must be 1–8.`);
+        return;
+      }
+      const pods = Number(c.count);
+      if (!Number.isFinite(pods) || pods < 1) {
+        setConsoleEditError(`Enter at least 1 console unit for ${c.name.trim()}.`);
+        return;
+      }
+    }
+
+    const normalized: ConsoleOption[] = consoleDrafts.map((c, idx) => ({
+      id: c.id || `con-${Date.now()}-${idx}`,
+      name: c.name.trim(),
+      pricePerHour: Math.round(Number(c.pricePerHour)),
+      extraPlayerPricePerHour: Math.max(
+        0,
+        Math.round(Number(c.extraPlayerPricePerHour || '0'))
+      ),
+      maxPlayersPerConsole: Math.max(
+        1,
+        Math.min(8, Math.round(Number(c.maxPlayersPerConsole || '4')))
+      ),
+      count: Math.max(1, Math.round(Number(c.count))),
+    }));
+
+    setSavingConsoles(true);
+    try {
+      await onUpdateCafe({
+        ...activeCafe,
+        hasConsoles: normalized.length > 0,
+        consoles: normalized,
+      });
+      setEditingConsoles(false);
+      setConsoleEditSaved(true);
+      window.setTimeout(() => setConsoleEditSaved(false), 2500);
+    } catch (err: unknown) {
+      setConsoleEditError(
+        err instanceof Error ? err.message : 'Could not update console pricing.'
+      );
+    } finally {
+      setSavingConsoles(false);
+    }
+  };
+
   const handleSavePayoutDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     setPayoutError('');
@@ -583,6 +678,41 @@ export function CafeAdminDashboard({
           >
             <ExternalLink className="w-3.5 h-3.5" />
             <span>Preview Booking Page</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const existing = (activeCafe.consoles || []).map((c) => ({
+                id: c.id,
+                name: c.name,
+                pricePerHour: String(c.pricePerHour),
+                extraPlayerPricePerHour: String(c.extraPlayerPricePerHour ?? 0),
+                maxPlayersPerConsole: String(c.maxPlayersPerConsole ?? 4),
+                count: String(c.count),
+              }));
+              setConsoleDrafts(
+                existing.length > 0
+                  ? existing
+                  : [
+                      {
+                        id: `con-${Date.now()}`,
+                        name: 'PlayStation 5',
+                        pricePerHour: '200',
+                        extraPlayerPricePerHour: '50',
+                        maxPlayersPerConsole: '4',
+                        count: '2',
+                      },
+                    ]
+              );
+              setConsoleEditError('');
+              setEditingConsoles(true);
+              setActiveSection('menu');
+            }}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Gamepad2 className="w-3.5 h-3.5" />
+            <span>Console Rates</span>
           </button>
 
           <button
@@ -910,6 +1040,33 @@ export function CafeAdminDashboard({
           cafeBookings={cafeBookings}
           onUpdateBookingStatus={onUpdateBookingStatus}
           onToggleCafeBalanceSettled={onToggleCafeBalanceSettled}
+          onEditConsoleRates={() => {
+            const existing = (activeCafe.consoles || []).map((c) => ({
+              id: c.id,
+              name: c.name,
+              pricePerHour: String(c.pricePerHour),
+              extraPlayerPricePerHour: String(c.extraPlayerPricePerHour ?? 0),
+              maxPlayersPerConsole: String(c.maxPlayersPerConsole ?? 4),
+              count: String(c.count),
+            }));
+            setConsoleDrafts(
+              existing.length > 0
+                ? existing
+                : [
+                    {
+                      id: `con-${Date.now()}`,
+                      name: 'PlayStation 5',
+                      pricePerHour: '200',
+                      extraPlayerPricePerHour: '50',
+                      maxPlayersPerConsole: '4',
+                      count: '2',
+                    },
+                  ]
+            );
+            setConsoleEditError('');
+            setEditingConsoles(true);
+            setActiveSection('menu');
+          }}
         />
       )}
 
@@ -1511,19 +1668,228 @@ export function CafeAdminDashboard({
                   {activeCafe.pcSpecs.pcCount}
                 </dd>
               </div>
-              <div className="pt-3 border-t border-[#E5E7EB]">
-                <dt className="text-[#6B7280] mb-1.5">Consoles</dt>
-                {activeCafe.hasConsoles && activeCafe.consoles.length > 0 ? (
-                  <ul className="space-y-1">
+              <div className="pt-3 border-t border-[#E5E7EB] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[#6B7280]">Consoles &amp; Extra Players</dt>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editingConsoles) {
+                        setConsoleDrafts(
+                          (activeCafe.consoles || []).map((c) => ({
+                            id: c.id,
+                            name: c.name,
+                            pricePerHour: String(c.pricePerHour),
+                            extraPlayerPricePerHour: String(c.extraPlayerPricePerHour ?? 0),
+                            maxPlayersPerConsole: String(c.maxPlayersPerConsole ?? 4),
+                            count: String(c.count),
+                          }))
+                        );
+                      }
+                      setConsoleEditError('');
+                      setEditingConsoles((prev) => !prev);
+                    }}
+                    className="text-xs font-medium text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
+                  >
+                    {editingConsoles ? 'Cancel' : 'Edit Console Rates'}
+                  </button>
+                </div>
+
+                {consoleEditSaved && (
+                  <p className="text-xs font-medium text-[#111827] inline-flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Console pricing saved live.</span>
+                  </p>
+                )}
+
+                {editingConsoles ? (
+                  <div className="space-y-3">
+                    {consoleDrafts.map((row) => (
+                      <div
+                        key={row.id}
+                        className="p-3 bg-white border border-[#E5E7EB] rounded-xl space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            type="text"
+                            value={row.name}
+                            onChange={(e) =>
+                              setConsoleDrafts((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id ? { ...r, name: e.target.value } : r
+                                )
+                              )
+                            }
+                            placeholder="Console Name"
+                            className="flex-1 h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs font-medium text-[#111827]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConsoleDrafts((prev) =>
+                                prev.filter((r) => r.id !== row.id)
+                              )
+                            }
+                            aria-label="Remove console"
+                            className="w-8 h-8 rounded-lg border border-[#E5E7EB] flex items-center justify-center text-[#6B7280] hover:text-[#B91C1C] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] text-[#6B7280] mb-0.5">
+                              1P Base (₹/hr)
+                            </label>
+                            <input
+                              type="number"
+                              min={10}
+                              value={row.pricePerHour}
+                              onChange={(e) =>
+                                setConsoleDrafts((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id
+                                      ? { ...r, pricePerHour: e.target.value }
+                                      : r
+                                  )
+                                )
+                              }
+                              className="w-full h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-xs text-[#111827] tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-[#6B7280] mb-0.5">
+                              +Extra Player (₹/hr)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={row.extraPlayerPricePerHour}
+                              onChange={(e) =>
+                                setConsoleDrafts((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id
+                                      ? { ...r, extraPlayerPricePerHour: e.target.value }
+                                      : r
+                                  )
+                                )
+                              }
+                              className="w-full h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-xs text-[#111827] tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-[#6B7280] mb-0.5">
+                              Max Players
+                            </label>
+                            <select
+                              value={row.maxPlayersPerConsole}
+                              onChange={(e) =>
+                                setConsoleDrafts((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id
+                                      ? { ...r, maxPlayersPerConsole: e.target.value }
+                                      : r
+                                  )
+                                )
+                              }
+                              className="w-full h-9 px-2 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-xs text-[#111827] tabular-nums"
+                            >
+                              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                                <option key={n} value={String(n)}>
+                                  Max {n}P
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-[#6B7280] mb-0.5">
+                              No. of Consoles
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={row.count}
+                              onChange={(e) =>
+                                setConsoleDrafts((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id ? { ...r, count: e.target.value } : r
+                                  )
+                                )
+                              }
+                              className="w-full h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-xs text-[#111827] tabular-nums"
+                            />
+                          </div>
+                        </div>
+
+                        {Number(row.pricePerHour) > 0 && (
+                          <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                            1P ₹{Math.round(Number(row.pricePerHour) || 0)}/hr
+                            {Number(row.maxPlayersPerConsole) >= 2
+                              ? ` · 2P ₹${Math.round(Number(row.pricePerHour) || 0) + Math.max(0, Math.round(Number(row.extraPlayerPricePerHour || '0') || 0))}/hr`
+                              : ''}
+                            {Number(row.maxPlayersPerConsole) > 2
+                              ? ` · ${Number(row.maxPlayersPerConsole)}P ₹${Math.round(Number(row.pricePerHour) || 0) + Math.max(0, Math.round(Number(row.extraPlayerPricePerHour || '0') || 0)) * (Number(row.maxPlayersPerConsole) - 1)}/hr`
+                              : ''}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConsoleDrafts((prev) => [
+                          ...prev,
+                          {
+                            id: `con-${Date.now()}`,
+                            name: 'PlayStation 5',
+                            pricePerHour: '200',
+                            extraPlayerPricePerHour: '50',
+                            maxPlayersPerConsole: '4',
+                            count: '2',
+                          },
+                        ])
+                      }
+                      className="w-full h-9 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Console</span>
+                    </button>
+
+                    {consoleEditError && (
+                      <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+                        {consoleEditError}
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={savingConsoles}
+                      onClick={() => void handleSaveConsoles()}
+                      className="w-full h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] cursor-pointer disabled:opacity-60"
+                    >
+                      {savingConsoles ? 'Saving Consoles...' : 'Save Console Rates'}
+                    </button>
+                  </div>
+                ) : activeCafe.hasConsoles && activeCafe.consoles.length > 0 ? (
+                  <ul className="space-y-2">
                     {activeCafe.consoles.map((c) => (
                       <li
                         key={c.id}
-                        className="flex justify-between text-xs sm:text-sm"
+                        className="flex items-start justify-between gap-2 text-xs sm:text-sm"
                       >
-                        <span className="font-medium text-[#111827]">
-                          {c.name} ({c.count} pods)
-                        </span>
-                        <span className="font-mono tabular-nums">
+                        <div>
+                          <span className="font-medium text-[#111827]">
+                            {c.name} ({c.count} {c.count === 1 ? 'console' : 'consoles'})
+                          </span>
+                          <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                            {(c.extraPlayerPricePerHour ?? 0) > 0
+                              ? `+₹${c.extraPlayerPricePerHour}/hr per extra controller · Max ${c.maxPlayersPerConsole ?? 4}P`
+                              : `Up to ${c.maxPlayersPerConsole ?? 4} players/console`}
+                          </p>
+                        </div>
+                        <span className="font-mono font-semibold tabular-nums shrink-0">
                           ₹{c.pricePerHour}/hr
                         </span>
                       </li>

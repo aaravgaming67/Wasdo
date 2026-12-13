@@ -2,18 +2,30 @@ import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
   Lock,
+  Share2,
   Smartphone,
+  Users,
   X,
 } from 'lucide-react';
-import type { BookingPaymentStatus, PaymentMethodType } from '../types/wasdo';
+import type {
+  BookingPaymentStatus,
+  PaymentMethodType,
+  SquadSplit,
+  SquadSplitTargetMode,
+} from '../types/wasdo';
 import type { PendingBookingDraft } from './CafeDetailBooking';
 import {
   buildSampleCafeUpiId,
+  buildSquadShareUrl,
   buildUpiDeepLink,
+  calculatePerPersonSplitAmount,
   generateUniqueBookingRef,
+  isValidUpiOrMobile,
   normalizeUpiVpa,
 } from '../lib/payments';
 
@@ -26,18 +38,32 @@ export interface CompletedPaymentResult {
   amountPaidNow: number;
   balanceDueAtCafe: number;
   cafePaymentUtr?: string;
+  squadSplitId?: string;
 }
 
 interface UpiCheckoutModalProps {
   draft: PendingBookingDraft;
+  currentUserName?: string;
   onClose: () => void;
   onPaymentSuccess: (result: CompletedPaymentResult) => Promise<void> | void;
+  onCreateSquadSplit?: (params: {
+    draft: PendingBookingDraft;
+    squadSize: number;
+    splitTargetMode: SquadSplitTargetMode;
+    targetUpiId: string;
+    targetPayeeName: string;
+    creatorPaid: boolean;
+  }) => Promise<SquadSplit>;
+  onOpenLiveSquadSplit?: (split: SquadSplit) => void;
 }
 
 export function UpiCheckoutModal({
   draft,
+  currentUserName = 'Host',
   onClose,
   onPaymentSuccess,
+  onCreateSquadSplit,
+  onOpenLiveSquadSplit,
 }: UpiCheckoutModalProps) {
   const payout = draft.cafe.payoutDetails;
   const cafeUpiId = useMemo(
@@ -76,6 +102,58 @@ export function UpiCheckoutModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  // Squad UPI Split state
+  const suggestedSquad = Math.max(
+    2,
+    Math.min(12, Math.round(draft.suggestedSquadSize || 2))
+  );
+  const [splitExpanded, setSplitExpanded] = useState(
+    (draft.suggestedSquadSize || 1) >= 2
+  );
+  const [squadSize, setSquadSize] = useState(suggestedSquad);
+  const [splitTargetMode, setSplitTargetMode] =
+    useState<SquadSplitTargetMode>('cafe');
+  const [hostUpiInput, setHostUpiInput] = useState('');
+  const [splitQrDataUrl, setSplitQrDataUrl] = useState('');
+  const [copiedSplitLink, setCopiedSplitLink] = useState(false);
+  const [createdSquadSplit, setCreatedSquadSplit] =
+    useState<SquadSplit | null>(null);
+  const [creatingSquad, setCreatingSquad] = useState(false);
+  const [squadError, setSquadError] = useState('');
+
+  const perPersonAmount = useMemo(
+    () => calculatePerPersonSplitAmount(draft.totalAmount, squadSize),
+    [draft.totalAmount, squadSize]
+  );
+
+  const splitTargetUpi = useMemo(() => {
+    if (splitTargetMode === 'host') {
+      const cleaned = hostUpiInput.trim();
+      return isValidUpiOrMobile(cleaned) ? normalizeUpiVpa(cleaned) : '';
+    }
+    return cafeUpiId;
+  }, [splitTargetMode, hostUpiInput, cafeUpiId]);
+
+  const splitUpiDeepLink = useMemo(() => {
+    if (!splitTargetUpi) return '';
+    return buildUpiDeepLink({
+      upiTarget: splitTargetUpi,
+      payeeName: splitTargetMode === 'host' ? currentUserName : payeeName,
+      amountInr: perPersonAmount,
+      transactionRef: `${bookingRef}S`,
+      note: `Wasdo Split ${draft.cafe.name} (${squadSize}P)`,
+    });
+  }, [
+    splitTargetUpi,
+    splitTargetMode,
+    currentUserName,
+    payeeName,
+    perPersonAmount,
+    bookingRef,
+    draft.cafe.name,
+    squadSize,
+  ]);
+
   useEffect(() => {
     let active = true;
     setQrError(false);
@@ -100,6 +178,29 @@ export function UpiCheckoutModal({
     };
   }, [upiDeepLink]);
 
+  useEffect(() => {
+    if (!splitExpanded || !splitUpiDeepLink) {
+      setSplitQrDataUrl('');
+      return;
+    }
+    let active = true;
+    QRCode.toDataURL(splitUpiDeepLink, {
+      width: 180,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#111827', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (active) setSplitQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setSplitQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [splitExpanded, splitUpiDeepLink]);
+
   const handleCopyPaymentLink = async () => {
     try {
       await navigator.clipboard.writeText(upiDeepLink);
@@ -107,6 +208,59 @@ export function UpiCheckoutModal({
       window.setTimeout(() => setCopiedLink(false), 2000);
     } catch {
       setError('Clipboard permission blocked. Scan the QR code or use the UPI button above.');
+    }
+  };
+
+  const handleCopySplitUpiLink = async () => {
+    if (!splitUpiDeepLink) {
+      setSquadError('Enter your valid UPI ID or 10-digit mobile number first.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(splitUpiDeepLink);
+      setCopiedSplitLink(true);
+      window.setTimeout(() => setCopiedSplitLink(false), 2000);
+    } catch {
+      setSquadError('Clipboard permission blocked.');
+    }
+  };
+
+  const handleCreateLiveSquad = async () => {
+    if (!onCreateSquadSplit) return;
+    setSquadError('');
+
+    if (splitTargetMode === 'host' && !isValidUpiOrMobile(hostUpiInput)) {
+      setSquadError('Enter your valid UPI ID or 10-digit mobile number for friends to pay you.');
+      return;
+    }
+
+    const finalTargetUpi = splitTargetMode === 'host' ? normalizeUpiVpa(hostUpiInput) : cafeUpiId;
+    const finalPayee = splitTargetMode === 'host' ? currentUserName : payeeName;
+
+    setCreatingSquad(true);
+    try {
+      const created = await onCreateSquadSplit({
+        draft,
+        squadSize,
+        splitTargetMode,
+        targetUpiId: finalTargetUpi,
+        targetPayeeName: finalPayee,
+        creatorPaid: splitTargetMode === 'host' || Boolean(utrInput.trim()),
+      });
+      setCreatedSquadSplit(created);
+      try {
+        await navigator.clipboard.writeText(buildSquadShareUrl(created.id));
+        setCopiedSplitLink(true);
+        window.setTimeout(() => setCopiedSplitLink(false), 2500);
+      } catch {
+        // Clipboard optional
+      }
+    } catch (err) {
+      setSquadError(
+        err instanceof Error ? err.message : 'Could not create live squad split link.'
+      );
+    } finally {
+      setCreatingSquad(false);
     }
   };
 
@@ -142,6 +296,7 @@ export function UpiCheckoutModal({
         amountPaidNow: draft.totalAmount,
         balanceDueAtCafe: 0,
         cafePaymentUtr: cleanedUtr || undefined,
+        squadSplitId: createdSquadSplit?.id,
       });
     } finally {
       setSubmitting(false);
@@ -321,6 +476,184 @@ export function UpiCheckoutModal({
               placeholder="Optional: 12-digit UTR for instant counter check"
               className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827]"
             />
+          </div>
+
+          {/* Squad Sharing — Split UPI Bill */}
+          <div className="bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setSplitExpanded((v) => !v)}
+              className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/60 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Users className="w-4 h-4 text-[#111827] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-semibold text-[#111827]">
+                    Split UPI with Squad
+                  </p>
+                  <p className="text-[11px] text-[#6B7280] font-mono tabular-nums truncate">
+                    ₹{draft.totalAmount} ÷ {squadSize} = ₹{perPersonAmount.toFixed(2)} each
+                  </p>
+                </div>
+              </div>
+              {splitExpanded ? (
+                <ChevronUp className="w-4 h-4 text-[#6B7280] shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[#6B7280] shrink-0" />
+              )}
+            </button>
+
+            {splitExpanded && (
+              <div className="px-4 pb-4 pt-3 border-t border-[#E5E7EB] space-y-3 bg-white">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#374151]">
+                    Squad Size
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {[2, 3, 4, 5, 6].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setSquadSize(n)}
+                        className={`h-8 px-2.5 rounded-lg border font-mono text-xs font-semibold cursor-pointer ${
+                          squadSize === n
+                            ? 'bg-[#111827] text-white border-[#111827]'
+                            : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                        }`}
+                      >
+                        {n}P
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setSquadSize((n) => Math.min(12, n + 1))}
+                      disabled={squadSize >= 12}
+                      className="h-8 px-2.5 rounded-lg border border-[#E5E7EB] bg-white font-mono text-xs text-[#111827] hover:border-[#111827] disabled:opacity-40 cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitTargetMode('cafe');
+                      setSquadError('');
+                    }}
+                    className={`p-2.5 rounded-xl border text-left cursor-pointer ${
+                      splitTargetMode === 'cafe'
+                        ? 'bg-[#F8F9FA] border-[#111827]'
+                        : 'bg-white border-[#E5E7EB]'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold text-[#111827]">
+                      Friends Pay Cafe UPI
+                    </p>
+                    <p className="text-[11px] font-mono text-[#6B7280] truncate">
+                      {cafeUpiId}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitTargetMode('host');
+                      setSquadError('');
+                    }}
+                    className={`p-2.5 rounded-xl border text-left cursor-pointer ${
+                      splitTargetMode === 'host'
+                        ? 'bg-[#F8F9FA] border-[#111827]'
+                        : 'bg-white border-[#E5E7EB]'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold text-[#111827]">
+                      Friends Pay My UPI
+                    </p>
+                    <p className="text-[11px] text-[#6B7280] truncate">
+                      You collect shares
+                    </p>
+                  </button>
+                </div>
+
+                {splitTargetMode === 'host' && (
+                  <div>
+                    <input
+                      type="text"
+                      value={hostUpiInput}
+                      onChange={(e) => {
+                        setHostUpiInput(e.target.value);
+                        if (squadError) setSquadError('');
+                      }}
+                      placeholder="Your UPI ID (e.g. name@okicici) or 10-digit mobile"
+                      className="w-full h-10 px-3 bg-white border border-[#E5E7EB] rounded-xl font-mono text-xs text-[#111827] focus:border-[#111827]"
+                    />
+                  </div>
+                )}
+
+                {splitQrDataUrl && (
+                  <div className="p-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-xl flex items-center gap-3">
+                    <img
+                      src={splitQrDataUrl}
+                      alt={`Split QR ₹${perPersonAmount.toFixed(2)}`}
+                      className="w-20 h-20 bg-white p-1 border border-[#E5E7EB] rounded-lg shrink-0"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="text-xs font-semibold text-[#111827] tabular-nums">
+                        ₹{perPersonAmount.toFixed(2)} per friend
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySplitUpiLink()}
+                        className="h-8 px-3 rounded-lg border border-[#E5E7EB] bg-white text-[11px] font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>
+                          {copiedSplitLink ? 'Copied!' : 'Copy Split UPI Link'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {onCreateSquadSplit && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!createdSquadSplit ? (
+                      <button
+                        type="button"
+                        disabled={creatingSquad}
+                        onClick={() => void handleCreateLiveSquad()}
+                        className="w-full h-10 px-3 rounded-xl border border-[#111827] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F8F9FA] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>
+                          {creatingSquad
+                            ? 'Creating Live Squad Link...'
+                            : 'Create Live Squad Invite & Payment Tracker'}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenLiveSquadSplit?.(createdSquadSplit)}
+                        className="w-full h-10 px-3 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>
+                          Squad Link Copied — Open Live Split Tracker
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {squadError && (
+                  <p className="text-xs font-medium text-[#B91C1C]">
+                    {squadError}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {error && (

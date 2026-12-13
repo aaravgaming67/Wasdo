@@ -12,6 +12,10 @@
    - Terminal states (`completed`, `cancelled`) lock further state mutations for non-admins.
 4. **Zero-PII Live Seat Occupancy (`cafes/{cafeId}/seatLocks/{bookingId}`)**: Contains strictly seat IDs, date, timeSlot, duration, and status (no phone, name, email, or payment IDs) so other gamers can view live seat availability securely.
 5. **Temporal Integrity**: All `createdAt` and `updatedAt` timestamps must match `request.time`.
+6. **Zero-PII Squad Splits (`/squadSplits/{squadId}` & `/shares/{userId}`)**:
+   - Creators must match `request.auth.uid`, initialize `memberIds` to `[request.auth.uid]`, reference an existing cafe, and keep `squadSize` in `2..12` with `perPersonAmount >= 1`.
+   - Invited signed-in friends may atomically/strictly append only their own `uid` to `memberIds` while `status == 'open'` and `memberIds.size() < squadSize`, and manage strictly their own `/shares/{uid}` payment record (`pending`/`paid` + optional UTR).
+   - No phone/email PII is stored on squad split or share documents.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All MUST Return `PERMISSION_DENIED`)
 

@@ -95,3 +95,19 @@ export function buildUpiDeepLink(params: {
     'tn=' + encodeURIComponent(tn),
   ].join('&');
 }
+
+export function calculatePerPersonSplitAmount(
+  totalAmount: number,
+  squadSize: number
+): number {
+  const safeSize = Math.max(2, Math.min(12, Math.round(Number(squadSize) || 2)));
+  const safeTotal = Math.max(5, Number(totalAmount) || 5);
+  return Math.max(1, Math.ceil((safeTotal / safeSize) * 100) / 100);
+}
+
+export function buildSquadShareUrl(squadId: string): string {
+  if (typeof window === 'undefined') {
+    return `/?squad=${encodeURIComponent(squadId)}`;
+  }
+  return `${window.location.origin}/?squad=${encodeURIComponent(squadId)}`;
+}

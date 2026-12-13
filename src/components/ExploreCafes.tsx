@@ -404,7 +404,13 @@ export function ExploreCafes({
                         <span className="text-[#6B7280]">Consoles</span>
                         <span className="font-medium text-[#111827] text-right truncate">
                           {cafe.consoles
-                            .map((con) => `${con.name} (₹${con.pricePerHour}/hr)`)
+                            .map((con) =>
+                              `${con.name} (₹${con.pricePerHour}/hr${
+                                (con.extraPlayerPricePerHour ?? 0) > 0
+                                  ? ` +₹${con.extraPlayerPricePerHour}/player`
+                                  : ''
+                              })`
+                            )
                             .join(' · ')}
                         </span>
                       </div>

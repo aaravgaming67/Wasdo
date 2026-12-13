@@ -8,6 +8,11 @@ import type {
   CafeReview,
   SeatLock,
   SnackOrderStatus,
+  SquadShare,
+  SquadShareStatus,
+  SquadSplit,
+  SquadSplitStatus,
+  SquadSplitTargetMode,
   UserRole,
   UserSession,
   WeeklySettlement,
@@ -15,7 +20,10 @@ import type {
 import {
   createBooking,
   createCafeInCloud,
+  createSquadSplitInCloud,
   deleteCafeInCloud,
+  joinAndUpsertSquadShare,
+  markSquadShareStatusAsHost,
   signOutUserAccount,
   subscribeAdminAllBookings,
   subscribeAdminWeeklySettlements,
@@ -24,12 +32,16 @@ import {
   subscribeCafeSeatLocks,
   subscribeListedCafes,
   subscribeOwnerWeeklySettlements,
+  subscribeSquadShares,
+  subscribeSquadSplitById,
   subscribeUserBookings,
+  subscribeUserSquadSplits,
   updateBookingPaymentStatus,
   updateBookingStatus,
   updateCafeBalanceSettled,
   updateCafeInCloud,
   updateSnackStatus,
+  updateSquadSplitConfig,
   updateUserProfile,
   upsertCafeReview,
   upsertWeeklySettlement,
@@ -51,9 +63,17 @@ import { ProfileView } from './components/ProfileView';
 import { CafeOnboardingWizard } from './components/CafeOnboardingWizard';
 import { CafeAdminDashboard } from './components/CafeAdminDashboard';
 import { PlatformLedgerView } from './components/PlatformLedgerView';
+import {
+  SquadSplitModal,
+  type SquadSplitCreateSeed,
+} from './components/SquadSplitModal';
 import { Toast } from './components/Toast';
 import { getAllCafeLoyaltyCards } from './lib/loyalty';
-import { isPlatformAdminEmail } from './lib/payments';
+import {
+  buildSampleCafeUpiId,
+  isPlatformAdminEmail,
+  normalizeUpiVpa,
+} from './lib/payments';
 import { isBookingNoShowExpired } from './lib/weeks';
 
 function generatePassCode(): string {
@@ -74,6 +94,20 @@ export default function App() {
   const [ownerSettlements, setOwnerSettlements] = useState<WeeklySettlement[]>([]);
   const [adminSettlements, setAdminSettlements] = useState<WeeklySettlement[]>([]);
   const [seatLocks, setSeatLocks] = useState<SeatLock[]>([]);
+  const [userSquadSplits, setUserSquadSplits] = useState<SquadSplit[]>([]);
+  const [activeSquadId, setActiveSquadId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const sq = params.get('squad')?.trim() || '';
+    return sq || null;
+  });
+  const [activeSquadSplit, setActiveSquadSplit] = useState<SquadSplit | null>(
+    null
+  );
+  const [activeSquadLoading, setActiveSquadLoading] = useState(false);
+  const [activeSquadShares, setActiveSquadShares] = useState<SquadShare[]>([]);
+  const [squadCreateSeed, setSquadCreateSeed] =
+    useState<SquadSplitCreateSeed | null>(null);
 
   const [selectedCafeId, setSelectedCafeId] = useState<string | null>(null);
   const [pendingDraft, setPendingDraft] = useState<PendingBookingDraft | null>(
@@ -143,6 +177,7 @@ export default function App() {
       setReviews([]);
       setOwnerSettlements([]);
       setAdminSettlements([]);
+      setUserSquadSplits([]);
       setCafesLoaded(false);
       return;
     }
@@ -166,6 +201,13 @@ export default function App() {
       },
       () => {
         showToast('Unable to sync bookings right now.');
+      }
+    );
+
+    const unsubSquadSplits = subscribeUserSquadSplits(
+      currentUid,
+      (liveSplits) => {
+        setUserSquadSplits(liveSplits);
       }
     );
 
@@ -195,6 +237,7 @@ export default function App() {
     return () => {
       unsubCafes();
       unsubBookings();
+      unsubSquadSplits();
       unsubReviews();
       unsubOwnerSettlements();
       unsubAdminBookings?.();
@@ -215,6 +258,41 @@ export default function App() {
 
     return () => unsubLocks();
   }, [authReady, currentUid, selectedCafeId]);
+
+  // 3b. Real-time SquadSplit & SquadShares listener for opened or ?squad= invite room
+  useEffect(() => {
+    if (!authReady || !currentUid || !activeSquadId) {
+      setActiveSquadSplit(null);
+      setActiveSquadShares([]);
+      setActiveSquadLoading(false);
+      return;
+    }
+
+    if (typeof window !== 'undefined' && window.location.search.includes('squad=')) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    setActiveSquadLoading(true);
+    const unsubSplit = subscribeSquadSplitById(
+      activeSquadId,
+      (split) => {
+        setActiveSquadSplit(split);
+        setActiveSquadLoading(false);
+      },
+      () => {
+        setActiveSquadLoading(false);
+      }
+    );
+
+    const unsubShares = subscribeSquadShares(activeSquadId, (shares) => {
+      setActiveSquadShares(shares);
+    });
+
+    return () => {
+      unsubSplit();
+      unsubShares();
+    };
+  }, [authReady, currentUid, activeSquadId]);
 
   // 4. Open scanned QR check-in target cleanly once signed in
   useEffect(() => {
@@ -326,6 +404,11 @@ export default function App() {
     setSelectedCafeId(null);
     setPendingDraft(null);
     setActivePassModal(null);
+    setActiveSquadId(null);
+    setActiveSquadSplit(null);
+    setActiveSquadShares([]);
+    setSquadCreateSeed(null);
+    setUserSquadSplits([]);
     setShowOnboardingWizard(false);
     setActiveTab('explore');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -417,6 +500,14 @@ export default function App() {
 
     try {
       const saved = await createBooking(newBooking, draft.cafe.ownerId);
+      if (payment.squadSplitId) {
+        void updateSquadSplitConfig(payment.squadSplitId, {
+          bookingId: saved.id,
+          passCode: saved.passCode,
+        }).catch(() => {
+          // Non-fatal linking fallback
+        });
+      }
       setPendingDraft(null);
       setActivePassModal(saved);
       showToast(`Booking confirmed! Pass ${saved.passCode} ready.`);
@@ -567,6 +658,154 @@ export default function App() {
     }
   };
 
+  const handleOpenSquadSplitForBooking = (booking: Booking) => {
+    setActivePassModal(null);
+    const existingSplit = userSquadSplits.find(
+      (s) => s.bookingId === booking.id && s.status !== 'cancelled'
+    );
+    if (existingSplit) {
+      setSquadCreateSeed(null);
+      setActiveSquadId(existingSplit.id);
+      return;
+    }
+
+    const cafe = cafes.find((c) => c.id === booking.cafeId);
+    const cafeUpiId = normalizeUpiVpa(
+      cafe?.payoutDetails?.upiId?.trim() || buildSampleCafeUpiId(booking.cafeName)
+    );
+    const cafePayeeName =
+      cafe?.payoutDetails?.accountHolderName?.trim() || booking.cafeName;
+
+    setActiveSquadId(null);
+    setSquadCreateSeed({
+      bookingId: booking.id,
+      passCode: booking.passCode,
+      cafeId: booking.cafeId,
+      cafeName: booking.cafeName,
+      cafeLocation: booking.cafeLocation,
+      cafeUpiId,
+      cafePayeeName,
+      stationLabel: booking.stationLabel,
+      seatAssigned: booking.seatAssigned,
+      date: booking.date,
+      timeSlot: booking.timeSlot,
+      durationHours: booking.durationHours,
+      totalAmount: booking.totalAmount,
+      suggestedSquadSize: Math.max(2, Math.min(12, booking.quantity || 2)),
+      defaultCreatorPaid: booking.paymentMode !== 'pay_at_cafe',
+    });
+  };
+
+  const handleCreateSquadSplitFromCheckout = async (params: {
+    draft: PendingBookingDraft;
+    squadSize: number;
+    splitTargetMode: SquadSplitTargetMode;
+    targetUpiId: string;
+    targetPayeeName: string;
+    creatorPaid: boolean;
+  }): Promise<SquadSplit> => {
+    if (!currentUser) {
+      throw new Error('Please sign in first.');
+    }
+    const created = await createSquadSplitInCloud({
+      creatorName: currentUser.name,
+      cafeId: params.draft.cafe.id,
+      cafeName: params.draft.cafe.name,
+      cafeLocation: `${params.draft.cafe.area}, ${params.draft.cafe.city}`,
+      stationLabel: params.draft.stationLabel,
+      seatAssigned: params.draft.selectedSeats.join(', '),
+      date: params.draft.date,
+      timeSlot: params.draft.timeSlot,
+      durationHours: params.draft.durationHours,
+      totalAmount: params.draft.totalAmount,
+      squadSize: params.squadSize,
+      splitTargetMode: params.splitTargetMode,
+      targetUpiId: params.targetUpiId,
+      targetPayeeName: params.targetPayeeName,
+      creatorPaid: params.creatorPaid,
+    });
+    showToast('Live squad UPI invite created!');
+    return created;
+  };
+
+  const handleCreateSquadSplitFromModal = async (params: {
+    seed: SquadSplitCreateSeed;
+    squadSize: number;
+    splitTargetMode: SquadSplitTargetMode;
+    targetUpiId: string;
+    targetPayeeName: string;
+    creatorPaid: boolean;
+  }): Promise<SquadSplit> => {
+    if (!currentUser) {
+      throw new Error('Please sign in first.');
+    }
+    const created = await createSquadSplitInCloud({
+      creatorName: currentUser.name,
+      bookingId: params.seed.bookingId,
+      passCode: params.seed.passCode,
+      cafeId: params.seed.cafeId,
+      cafeName: params.seed.cafeName,
+      cafeLocation: params.seed.cafeLocation,
+      stationLabel: params.seed.stationLabel,
+      seatAssigned: params.seed.seatAssigned,
+      date: params.seed.date,
+      timeSlot: params.seed.timeSlot,
+      durationHours: params.seed.durationHours,
+      totalAmount: params.seed.totalAmount,
+      squadSize: params.squadSize,
+      splitTargetMode: params.splitTargetMode,
+      targetUpiId: params.targetUpiId,
+      targetPayeeName: params.targetPayeeName,
+      creatorPaid: params.creatorPaid,
+    });
+    setSquadCreateSeed(null);
+    setActiveSquadId(created.id);
+    showToast('Squad split live! Copy invite link to share with friends.');
+    return created;
+  };
+
+  const handleUpdateSquadSplitConfig = async (
+    squadId: string,
+    updates: {
+      squadSize?: number;
+      totalAmount?: number;
+      splitTargetMode?: SquadSplitTargetMode;
+      targetUpiId?: string;
+      targetPayeeName?: string;
+      status?: SquadSplitStatus;
+    }
+  ) => {
+    await updateSquadSplitConfig(squadId, updates);
+    showToast('Squad split updated.');
+  };
+
+  const handleUpsertMySquadShare = async (params: {
+    squadSplit: SquadSplit;
+    userName: string;
+    paymentStatus: SquadShareStatus;
+    utr?: string;
+  }) => {
+    await joinAndUpsertSquadShare(params);
+    showToast(
+      params.paymentStatus === 'paid'
+        ? 'Your split share marked Paid!'
+        : 'Your split share set to Pending.'
+    );
+  };
+
+  const handleHostMarkMemberShare = async (params: {
+    squadId: string;
+    memberUserId: string;
+    paymentStatus: SquadShareStatus;
+  }) => {
+    await markSquadShareStatusAsHost(params);
+    showToast(
+      params.paymentStatus === 'paid'
+        ? 'Member share confirmed Paid.'
+        : 'Member share marked Pending.'
+    );
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-white flex items-center justify-center p-6">
@@ -686,7 +925,14 @@ export default function App() {
             loyaltyCards={
               currentUser.role === 'gamer' ? gamerLoyaltyCards : undefined
             }
+            squadSplits={userSquadSplits}
+            currentUserUid={currentUser.uid}
             onOpenPass={(booking) => setActivePassModal(booking)}
+            onOpenSquadSplitForBooking={handleOpenSquadSplitForBooking}
+            onOpenSquadSplit={(split) => {
+              setSquadCreateSeed(null);
+              setActiveSquadId(split.id);
+            }}
             onExploreCafes={() => handleSelectTab('explore')}
           />
         ) : selectedCafe ? (
@@ -739,8 +985,14 @@ export default function App() {
       {pendingDraft && (
         <UpiCheckoutModal
           draft={pendingDraft}
+          currentUserName={currentUser.name}
           onClose={() => setPendingDraft(null)}
           onPaymentSuccess={handlePaymentSuccess}
+          onCreateSquadSplit={handleCreateSquadSplitFromCheckout}
+          onOpenLiveSquadSplit={(split) => {
+            setSquadCreateSeed(null);
+            setActiveSquadId(split.id);
+          }}
         />
       )}
 
@@ -749,6 +1001,7 @@ export default function App() {
         <BookingPassModal
           booking={livePassModal}
           onClose={() => setActivePassModal(null)}
+          onOpenSquadSplit={handleOpenSquadSplitForBooking}
           onViewAllPasses={
             currentUser.role === 'gamer' && activeTab !== 'passes'
               ? () => {
@@ -758,6 +1011,25 @@ export default function App() {
                 }
               : undefined
           }
+        />
+      )}
+
+      {/* Squad Sharing & UPI Split Modal */}
+      {(Boolean(activeSquadId) || Boolean(squadCreateSeed)) && (
+        <SquadSplitModal
+          currentUser={currentUser}
+          liveSplit={activeSquadSplit}
+          shares={activeSquadShares}
+          createSeed={squadCreateSeed}
+          loadingLiveSplit={activeSquadLoading}
+          onClose={() => {
+            setActiveSquadId(null);
+            setSquadCreateSeed(null);
+          }}
+          onCreateSplit={handleCreateSquadSplitFromModal}
+          onUpdateSplitConfig={handleUpdateSquadSplitConfig}
+          onUpsertMyShare={handleUpsertMySquadShare}
+          onHostMarkMemberShare={handleHostMarkMemberShare}
         />
       )}
     </div>

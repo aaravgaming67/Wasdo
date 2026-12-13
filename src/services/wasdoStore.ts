@@ -27,7 +27,12 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import { buildSampleCafeUpiId, normalizeUpiVpa } from '../lib/payments';
+import {
+  buildSampleCafeUpiId,
+  calculatePerPersonSplitAmount,
+  isValidUpiVpa,
+  normalizeUpiVpa,
+} from '../lib/payments';
 import type {
   Booking,
   BookingPaymentStatus,
@@ -36,6 +41,11 @@ import type {
   CafeReview,
   SeatLock,
   SnackOrderStatus,
+  SquadShare,
+  SquadShareStatus,
+  SquadSplit,
+  SquadSplitStatus,
+  SquadSplitTargetMode,
   UserRole,
   UserSession,
   WeeklySettlement,
@@ -309,7 +319,22 @@ function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
       pcCount: Number(pcSpecsRaw.pcCount) || 1,
     },
     hasConsoles: Boolean(raw.hasConsoles),
-    consoles: Array.isArray(raw.consoles) ? (raw.consoles as Cafe['consoles']) : [],
+    consoles: Array.isArray(raw.consoles)
+      ? (raw.consoles as Record<string, unknown>[]).map((c, idx) => ({
+          id: typeof c.id === 'string' && c.id ? c.id : `con-${idx}`,
+          name: typeof c.name === 'string' ? c.name : 'Console',
+          pricePerHour: Math.max(1, Math.round(Number(c.pricePerHour) || 100)),
+          extraPlayerPricePerHour: Math.max(
+            0,
+            Math.round(Number(c.extraPlayerPricePerHour) || 0)
+          ),
+          maxPlayersPerConsole: Math.max(
+            1,
+            Math.min(8, Math.round(Number(c.maxPlayersPerConsole) || 4))
+          ),
+          count: Math.max(1, Math.round(Number(c.count) || 1)),
+        }))
+      : [],
     snacks: Array.isArray(raw.snacks) ? (raw.snacks as Cafe['snacks']) : [],
     payoutDetails: {
       payoutMethod: 'upi',
@@ -364,6 +389,14 @@ function sanitizeCafeMutableFields(cafe: Cafe): Record<string, unknown> {
     id: clampString(c.id, 80) || `con-${Date.now()}`,
     name: clampString(c.name, 80),
     pricePerHour: Math.max(1, Math.min(50000, Math.round(Number(c.pricePerHour) || 100))),
+    extraPlayerPricePerHour: Math.max(
+      0,
+      Math.min(10000, Math.round(Number(c.extraPlayerPricePerHour) || 0))
+    ),
+    maxPlayersPerConsole: Math.max(
+      1,
+      Math.min(8, Math.round(Number(c.maxPlayersPerConsole) || 4))
+    ),
     count: Math.max(1, Math.min(50, Math.round(Number(c.count) || 1))),
   }));
 
@@ -1165,5 +1198,461 @@ export async function upsertWeeklySettlement(params: {
       OperationType.WRITE,
       `weeklySettlements/${settlementId}`
     );
+  }
+}
+
+// =============================================================================
+// Squad Sharing & UPI Bill Splits (/squadSplits/{squadId} & /shares/{userId})
+// =============================================================================
+
+function mapDocToSquadSplit(
+  docId: string,
+  raw: Record<string, unknown>
+): SquadSplit {
+  const totalAmount = Math.max(5, Math.min(1000005, Number(raw.totalAmount) || 5));
+  const squadSize = Math.max(2, Math.min(12, Math.round(Number(raw.squadSize) || 2)));
+  const rawPerPerson = Number(raw.perPersonAmount);
+  const perPersonAmount =
+    Number.isFinite(rawPerPerson) && rawPerPerson >= 1
+      ? Math.round(rawPerPerson * 100) / 100
+      : calculatePerPersonSplitAmount(totalAmount, squadSize);
+
+  return {
+    id: typeof raw.id === 'string' ? raw.id : docId,
+    creatorId: typeof raw.creatorId === 'string' ? raw.creatorId : '',
+    creatorName: typeof raw.creatorName === 'string' ? raw.creatorName : 'Host',
+    bookingId: typeof raw.bookingId === 'string' ? raw.bookingId : undefined,
+    passCode: typeof raw.passCode === 'string' ? raw.passCode : undefined,
+    cafeId: typeof raw.cafeId === 'string' ? raw.cafeId : '',
+    cafeName: typeof raw.cafeName === 'string' ? raw.cafeName : 'Gaming Cafe',
+    cafeLocation: typeof raw.cafeLocation === 'string' ? raw.cafeLocation : '',
+    stationLabel: typeof raw.stationLabel === 'string' ? raw.stationLabel : '',
+    seatAssigned: typeof raw.seatAssigned === 'string' ? raw.seatAssigned : '',
+    date: typeof raw.date === 'string' ? raw.date : '',
+    timeSlot: typeof raw.timeSlot === 'string' ? raw.timeSlot : '',
+    durationHours: Math.max(1, Math.min(24, Math.round(Number(raw.durationHours) || 1))),
+    totalAmount,
+    squadSize,
+    perPersonAmount,
+    splitTargetMode: raw.splitTargetMode === 'host' ? 'host' : 'cafe',
+    targetUpiId: typeof raw.targetUpiId === 'string' ? raw.targetUpiId : '',
+    targetPayeeName:
+      typeof raw.targetPayeeName === 'string' ? raw.targetPayeeName : 'Gaming Cafe',
+    memberIds: Array.isArray(raw.memberIds)
+      ? raw.memberIds.filter((m): m is string => typeof m === 'string')
+      : [],
+    status:
+      raw.status === 'settled' || raw.status === 'cancelled'
+        ? raw.status
+        : 'open',
+    createdAt: timestampToIso(raw.createdAt),
+    updatedAt: timestampToIso(raw.updatedAt),
+  };
+}
+
+function mapDocToSquadShare(
+  docId: string,
+  raw: Record<string, unknown>
+): SquadShare {
+  return {
+    id: typeof raw.id === 'string' ? raw.id : docId,
+    squadId: typeof raw.squadId === 'string' ? raw.squadId : '',
+    userId: typeof raw.userId === 'string' ? raw.userId : docId,
+    userName: typeof raw.userName === 'string' ? raw.userName : 'Squad Member',
+    shareAmount: Math.max(1, Math.round((Number(raw.shareAmount) || 1) * 100) / 100),
+    paymentStatus: raw.paymentStatus === 'paid' ? 'paid' : 'pending',
+    utr: typeof raw.utr === 'string' && raw.utr ? raw.utr : undefined,
+    createdAt: timestampToIso(raw.createdAt),
+    updatedAt: timestampToIso(raw.updatedAt),
+  };
+}
+
+export function subscribeUserSquadSplits(
+  uid: string,
+  onData: (splits: SquadSplit[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'squadSplits'),
+    where('memberIds', 'array-contains', uid),
+    limit(50)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDocToSquadSplit(d.id, d.data() as Record<string, unknown>))
+        .sort(
+          (a, b) =>
+            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        );
+      onData(list);
+    },
+    (error) => {
+      console.warn('User squad splits listener unavailable:', error);
+      onError?.(error as Error);
+      onData([]);
+    }
+  );
+}
+
+export function subscribeSquadSplitById(
+  squadId: string,
+  onData: (split: SquadSplit | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const ref = doc(db, 'squadSplits', squadId);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(mapDocToSquadSplit(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      console.warn('Squad split document listener unavailable:', error);
+      onError?.(error as Error);
+    }
+  );
+}
+
+export function subscribeSquadShares(
+  squadId: string,
+  onData: (shares: SquadShare[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'squadSplits', squadId, 'shares'),
+    where('squadId', '==', squadId),
+    limit(20)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDocToSquadShare(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => {
+          if (a.paymentStatus !== b.paymentStatus) {
+            return a.paymentStatus === 'paid' ? -1 : 1;
+          }
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        });
+      onData(list);
+    },
+    (error) => {
+      console.warn('Squad shares listener unavailable:', error);
+      onError?.(error as Error);
+      onData([]);
+    }
+  );
+}
+
+export async function createSquadSplitInCloud(params: {
+  creatorName: string;
+  bookingId?: string;
+  passCode?: string;
+  cafeId: string;
+  cafeName: string;
+  cafeLocation: string;
+  stationLabel: string;
+  seatAssigned: string;
+  date: string;
+  timeSlot: string;
+  durationHours: number;
+  totalAmount: number;
+  squadSize: number;
+  splitTargetMode: SquadSplitTargetMode;
+  targetUpiId: string;
+  targetPayeeName: string;
+  creatorPaid?: boolean;
+  creatorUtr?: string;
+}): Promise<SquadSplit> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to create a squad split.');
+  }
+
+  const safeId = `sqd-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 7)}`;
+  const safeCafeId = clampString(params.cafeId, 128).replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeSize = Math.max(2, Math.min(12, Math.round(params.squadSize || 2)));
+  const safeTotal = Math.max(
+    5,
+    Math.min(1000005, Math.round((Number(params.totalAmount) || 5) * 100) / 100)
+  );
+  const perPersonAmount = calculatePerPersonSplitAmount(safeTotal, safeSize);
+  const normalizedTargetUpi = normalizeUpiVpa(params.targetUpiId);
+  if (!isValidUpiVpa(normalizedTargetUpi)) {
+    throw new Error('Enter a valid UPI ID or 10-digit mobile number for the split target.');
+  }
+
+  const safeBookingId = params.bookingId
+    ? clampString(params.bookingId, 128).replace(/[^a-zA-Z0-9_-]/g, '')
+    : undefined;
+  const safePassCode = params.passCode
+    ? clampString(params.passCode, 32)
+    : undefined;
+  const safeCreatorName = clampString(params.creatorName, 120) || 'Host';
+  const safeCafeName = clampString(params.cafeName, 120) || 'Gaming Cafe';
+  const safePayeeName =
+    clampString(params.targetPayeeName, 120) ||
+    (params.splitTargetMode === 'host' ? safeCreatorName : safeCafeName);
+
+  const squadPayload = stripUndefinedFields({
+    id: safeId,
+    creatorId: uid,
+    creatorName: safeCreatorName,
+    bookingId: safeBookingId || undefined,
+    passCode: safePassCode && safePassCode.length >= 4 ? safePassCode : undefined,
+    cafeId: safeCafeId,
+    cafeName: safeCafeName,
+    cafeLocation: clampString(params.cafeLocation, 180) || safeCafeName,
+    stationLabel: clampString(params.stationLabel, 120) || 'Gaming Station',
+    seatAssigned: clampString(params.seatAssigned, 240) || 'Station',
+    date: clampString(params.date, 10),
+    timeSlot: clampString(params.timeSlot, 32) || '12:00 PM',
+    durationHours: Math.max(1, Math.min(24, Math.round(params.durationHours || 1))),
+    totalAmount: safeTotal,
+    squadSize: safeSize,
+    perPersonAmount,
+    splitTargetMode: params.splitTargetMode,
+    targetUpiId: clampString(normalizedTargetUpi, 100),
+    targetPayeeName: safePayeeName,
+    memberIds: [uid],
+    status: 'open',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const creatorSharePayload = stripUndefinedFields({
+    id: uid,
+    squadId: safeId,
+    userId: uid,
+    userName: safeCreatorName,
+    shareAmount: perPersonAmount,
+    paymentStatus: params.creatorPaid ? 'paid' : 'pending',
+    utr: params.creatorUtr ? clampString(params.creatorUtr, 64) : undefined,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  // Sequential write: create parent squadSplits doc first so subcollection get() Master Gate validates it cleanly.
+  try {
+    await setDoc(doc(db, 'squadSplits', safeId), squadPayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `squadSplits/${safeId}`);
+  }
+
+  try {
+    await setDoc(doc(db, 'squadSplits', safeId, 'shares', uid), creatorSharePayload);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `squadSplits/${safeId}/shares/${uid}`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id: safeId,
+    creatorId: uid,
+    creatorName: safeCreatorName,
+    bookingId: safeBookingId,
+    passCode: safePassCode,
+    cafeId: safeCafeId,
+    cafeName: safeCafeName,
+    cafeLocation: clampString(params.cafeLocation, 180) || safeCafeName,
+    stationLabel: clampString(params.stationLabel, 120) || 'Gaming Station',
+    seatAssigned: clampString(params.seatAssigned, 240) || 'Station',
+    date: clampString(params.date, 10),
+    timeSlot: clampString(params.timeSlot, 32) || '12:00 PM',
+    durationHours: Math.max(1, Math.min(24, Math.round(params.durationHours || 1))),
+    totalAmount: safeTotal,
+    squadSize: safeSize,
+    perPersonAmount,
+    splitTargetMode: params.splitTargetMode,
+    targetUpiId: clampString(normalizedTargetUpi, 100),
+    targetPayeeName: safePayeeName,
+    memberIds: [uid],
+    status: 'open',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function updateSquadSplitConfig(
+  squadId: string,
+  updates: {
+    squadSize?: number;
+    totalAmount?: number;
+    splitTargetMode?: SquadSplitTargetMode;
+    targetUpiId?: string;
+    targetPayeeName?: string;
+    bookingId?: string;
+    passCode?: string;
+    status?: SquadSplitStatus;
+  }
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to update this squad split.');
+  }
+
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (typeof updates.squadSize === 'number') {
+    const safeSize = Math.max(2, Math.min(12, Math.round(updates.squadSize)));
+    payload.squadSize = safeSize;
+    if (typeof updates.totalAmount === 'number') {
+      payload.perPersonAmount = calculatePerPersonSplitAmount(
+        updates.totalAmount,
+        safeSize
+      );
+    }
+  }
+
+  if (updates.splitTargetMode) {
+    payload.splitTargetMode = updates.splitTargetMode;
+  }
+
+  if (updates.targetUpiId !== undefined) {
+    const normalized = normalizeUpiVpa(updates.targetUpiId);
+    if (!isValidUpiVpa(normalized)) {
+      throw new Error('Enter a valid UPI ID or 10-digit mobile number.');
+    }
+    payload.targetUpiId = clampString(normalized, 100);
+  }
+
+  if (updates.targetPayeeName !== undefined) {
+    payload.targetPayeeName =
+      clampString(updates.targetPayeeName, 120) || 'Squad Host';
+  }
+
+  if (updates.bookingId) {
+    payload.bookingId = clampString(updates.bookingId, 128).replace(
+      /[^a-zA-Z0-9_-]/g,
+      ''
+    );
+  }
+
+  if (updates.passCode && updates.passCode.trim().length >= 4) {
+    payload.passCode = clampString(updates.passCode, 32);
+  }
+
+  if (updates.status) {
+    payload.status = updates.status;
+  }
+
+  try {
+    await updateDoc(doc(db, 'squadSplits', squadId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `squadSplits/${squadId}`);
+  }
+}
+
+export async function joinAndUpsertSquadShare(params: {
+  squadSplit: SquadSplit;
+  userName: string;
+  paymentStatus: SquadShareStatus;
+  utr?: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to update your squad share.');
+  }
+
+  const { squadSplit } = params;
+  if (squadSplit.status !== 'open') {
+    throw new Error('This squad split is no longer open for updates.');
+  }
+
+  const safeName = clampString(params.userName, 120) || 'Squad Member';
+  const safeUtr = clampString(params.utr, 64);
+
+  if (!squadSplit.memberIds.includes(uid)) {
+    if (squadSplit.memberIds.length >= squadSplit.squadSize) {
+      throw new Error(
+        `All ${squadSplit.squadSize} squad slots are already claimed. Ask ${squadSplit.creatorName} to increase the squad size.`
+      );
+    }
+
+    try {
+      await updateDoc(doc(db, 'squadSplits', squadSplit.id), {
+        memberIds: [...squadSplit.memberIds, uid],
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `squadSplits/${squadSplit.id}`
+      );
+    }
+  }
+
+  const shareRef = doc(db, 'squadSplits', squadSplit.id, 'shares', uid);
+  const sharePath = `squadSplits/${squadSplit.id}/shares/${uid}`;
+  try {
+    const existingSnap = await getDoc(shareRef);
+    if (existingSnap.exists()) {
+      await updateDoc(shareRef, {
+        userName: safeName,
+        shareAmount: squadSplit.perPersonAmount,
+        paymentStatus: params.paymentStatus,
+        utr: safeUtr,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(
+        shareRef,
+        stripUndefinedFields({
+          id: uid,
+          squadId: squadSplit.id,
+          userId: uid,
+          userName: safeName,
+          shareAmount: squadSplit.perPersonAmount,
+          paymentStatus: params.paymentStatus,
+          utr: safeUtr || undefined,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, sharePath);
+  }
+}
+
+export async function markSquadShareStatusAsHost(params: {
+  squadId: string;
+  memberUserId: string;
+  paymentStatus: SquadShareStatus;
+  utr?: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Please sign in with Google to update member status.');
+  }
+
+  const sharePath = `squadSplits/${params.squadId}/shares/${params.memberUserId}`;
+  try {
+    await updateDoc(
+      doc(db, 'squadSplits', params.squadId, 'shares', params.memberUserId),
+      stripUndefinedFields({
+        paymentStatus: params.paymentStatus,
+        utr: params.utr !== undefined ? clampString(params.utr, 64) : undefined,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, sharePath);
   }
 }
