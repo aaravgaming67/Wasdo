@@ -278,8 +278,8 @@ export function BookingPassModal({
                 <div className="flex items-center justify-between text-[#6B7280]">
                   <span>
                     {booking.platformFeeUtr
-                      ? 'Wasdo Booking Fee (8248014569@ptyes)'
-                      : `Wasdo Booking Fee (paid to ${booking.cafeName})`}
+                      ? 'Wasdo Convenience Fee (8248014569@ptyes)'
+                      : `Wasdo Convenience Fee (paid to ${booking.cafeName})`}
                   </span>
                   <span className="font-mono text-[#111827] tabular-nums">
                     ₹{fee}
@@ -315,7 +315,7 @@ export function BookingPassModal({
                 )}
                 {booking.platformFeeUtr && (
                   <div className="flex items-center justify-between text-[#6B7280]">
-                    <span>Wasdo ₹{fee} Fee UTR</span>
+                    <span>Wasdo ₹{fee} Convenience Fee UTR</span>
                     <span className="font-mono text-[#111827]">
                       {booking.platformFeeUtr}
                     </span>

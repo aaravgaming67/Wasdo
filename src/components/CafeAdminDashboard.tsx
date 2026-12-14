@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   Camera,
   Check,
@@ -6,6 +7,7 @@ import {
   ExternalLink,
   Gamepad2,
   Image as ImageIcon,
+  Lock,
   Plus,
   QrCode,
   Search,
@@ -46,16 +48,24 @@ import {
   buildUpiDeepLink,
   isValidUpiVpa,
   WASDO_BOOKING_FEE_INR,
+  WASDO_CAFE_FREE_TRIAL_DAYS,
+  WASDO_CAFE_HOURLY_FEE_INR,
   WASDO_UPI_ID,
 } from '../lib/payments';
 import {
   computeCafeRatingSummary,
   formatDeadlineTime,
   formatWeekRange,
+  getBookingCafeFeeAmount,
+  getBookingConvenienceFeeAmount,
   getBookingFeeAmount,
   getBookingNoShowDeadline,
+  getBookingRigCount,
   getBookingWeekKey,
+  getCafeTrialDaysRemaining,
+  getCafeTrialEndDate,
   getMondayKeyFromDate,
+  isCafeInFreeTrial,
   NO_SHOW_GRACE_MINUTES,
   wasFeePaidDirectlyOnlineByGamer,
 } from '../lib/weeks';
@@ -87,6 +97,7 @@ interface CafeAdminDashboardProps {
     cafeName: string;
     weekKey: string;
     ordersCount: number;
+    feeAmount: number;
     utr: string;
   }) => Promise<void>;
   onPreviewCafeInFeed: (cafe: Cafe) => void;
@@ -162,6 +173,10 @@ export function CafeAdminDashboard({
   const [weeklyFeeError, setWeeklyFeeError] = useState('');
   const [weeklyFeeSuccess, setWeeklyFeeSuccess] = useState('');
   const [copiedWasdoUpi, setCopiedWasdoUpi] = useState(false);
+  const [copiedTotalUpiLink, setCopiedTotalUpiLink] = useState(false);
+  const [copiedWeekUpiKey, setCopiedWeekUpiKey] = useState<string | null>(null);
+  const [totalDueQrUrl, setTotalDueQrUrl] = useState<string>('');
+  const [weeklyQrMap, setWeeklyQrMap] = useState<Record<string, string>>({});
   const [desktopUpiHint, setDesktopUpiHint] = useState<string | null>(null);
 
   // Cafe shutdown / delete confirmation modal
@@ -336,7 +351,7 @@ export function CafeAdminDashboard({
         b.cafePayoutAmount ?? b.stationSubtotal + b.snacksSubtotal;
       const grossForCafe = wasFeePaidDirectlyOnlineByGamer(b)
         ? cafeShare
-        : b.totalAmount ?? cafeShare + getBookingFeeAmount(b);
+        : b.totalAmount ?? cafeShare + getBookingFeeAmount(b, activeCafe);
       if (b.paymentMode === 'pay_at_cafe' && !b.cafeBalanceSettled) {
         pending += b.balanceDueAtCafe ?? grossForCafe;
       } else {
@@ -366,6 +381,9 @@ export function CafeAdminDashboard({
         onlineSalesCount: number;
         payAtCafeSalesCount: number;
         weeklyFeeOrders: number;
+        rigHoursCount: number;
+        cafeFeeInr: number;
+        convenienceFeeInr: number;
         totalFeeInr: number;
         cafeSalesInr: number;
         grossCollectedInr: number;
@@ -379,6 +397,9 @@ export function CafeAdminDashboard({
       onlineSalesCount: 0,
       payAtCafeSalesCount: 0,
       weeklyFeeOrders: 0,
+      rigHoursCount: 0,
+      cafeFeeInr: 0,
+      convenienceFeeInr: 0,
       totalFeeInr: 0,
       cafeSalesInr: 0,
       grossCollectedInr: 0,
@@ -396,6 +417,9 @@ export function CafeAdminDashboard({
           onlineSalesCount: 0,
           payAtCafeSalesCount: 0,
           weeklyFeeOrders: 0,
+          rigHoursCount: 0,
+          cafeFeeInr: 0,
+          convenienceFeeInr: 0,
           totalFeeInr: 0,
           cafeSalesInr: 0,
           grossCollectedInr: 0,
@@ -411,11 +435,20 @@ export function CafeAdminDashboard({
       }
       const cafeShare = b.cafePayoutAmount ?? b.stationSubtotal + b.snacksSubtotal;
       row.cafeSalesInr += cafeShare;
-      row.grossCollectedInr += b.totalAmount ?? cafeShare + getBookingFeeAmount(b);
-      if (!wasFeePaidDirectlyOnlineByGamer(b)) {
-        row.weeklyFeeOrders += 1;
-        row.totalFeeInr += getBookingFeeAmount(b);
-      }
+      row.grossCollectedInr += b.totalAmount ?? cafeShare + getBookingConvenienceFeeAmount(b);
+
+      const rigs = getBookingRigCount(b);
+      const hours = Math.max(1, Math.round(b.durationHours || 1));
+      const cafeFee = getBookingCafeFeeAmount(b, activeCafe);
+      const convenienceFee = wasFeePaidDirectlyOnlineByGamer(b)
+        ? 0
+        : getBookingConvenienceFeeAmount(b);
+
+      row.weeklyFeeOrders += 1;
+      row.rigHoursCount += rigs * hours;
+      row.cafeFeeInr += cafeFee;
+      row.convenienceFeeInr += convenienceFee;
+      row.totalFeeInr += cafeFee + convenienceFee;
       row.orders.push(b);
     }
 
@@ -436,10 +469,107 @@ export function CafeAdminDashboard({
       });
   }, [activeCafe, cafeBookings, thisWeekKey, weeklySettlements]);
 
+  const inFreeTrial = isCafeInFreeTrial(activeCafe);
+  const trialDaysLeft = getCafeTrialDaysRemaining(activeCafe);
+  const trialEndDate = getCafeTrialEndDate(activeCafe);
+  const trialEndLabel = trialEndDate
+    ? trialEndDate.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      })
+    : '';
+
   const totalUnpaidWasdoFee = useMemo(
     () => weeklyFeeRows.reduce((sum, r) => sum + r.unpaidFeeInr, 0),
     [weeklyFeeRows]
   );
+
+  const totalDueUpiLink = useMemo(() => {
+    if (!activeCafe || totalUnpaidWasdoFee <= 0) return '';
+    const safeCafeRef = activeCafe.id.replace(/[^A-Za-z0-9]/g, '').slice(-8) || 'CAFE';
+    const safeWeekRef = thisWeekKey.replace(/-/g, '');
+    return buildUpiDeepLink({
+      upiTarget: WASDO_UPI_ID,
+      payeeName: 'Wasdo',
+      amountInr: totalUnpaidWasdoFee,
+      transactionRef: `WSD${safeCafeRef}${safeWeekRef}`,
+      note: `Wasdo Fee ${activeCafe.name}`.slice(0, 80),
+    });
+  }, [activeCafe, totalUnpaidWasdoFee, thisWeekKey]);
+
+  useEffect(() => {
+    if (activeSection !== 'wasdo_fee' || !totalDueUpiLink) {
+      setTotalDueQrUrl('');
+      return;
+    }
+    let active = true;
+    QRCode.toDataURL(totalDueUpiLink, {
+      width: 176,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#111827', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (active) setTotalDueQrUrl(url);
+      })
+      .catch(() => {
+        if (active) setTotalDueQrUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSection, totalDueUpiLink]);
+
+  useEffect(() => {
+    if (activeSection !== 'wasdo_fee' || !activeCafe) {
+      setWeeklyQrMap({});
+      return;
+    }
+    let active = true;
+    const safeCafeRef = activeCafe.id.replace(/[^A-Za-z0-9]/g, '').slice(-6) || 'CAFE';
+    const unpaidRows = weeklyFeeRows.filter(
+      (r) =>
+        r.totalFeeInr > 0 &&
+        !(r.settlement?.status === 'verified' && r.unpaidFeeInr === 0)
+    );
+    if (unpaidRows.length === 0) {
+      setWeeklyQrMap({});
+      return;
+    }
+
+    Promise.all(
+      unpaidRows.map(async (row) => {
+        const payable = row.unpaidFeeInr > 0 ? row.unpaidFeeInr : row.totalFeeInr;
+        const link = buildUpiDeepLink({
+          upiTarget: WASDO_UPI_ID,
+          payeeName: 'Wasdo',
+          amountInr: payable,
+          transactionRef: `WSD${safeCafeRef}${row.weekKey.replace(/-/g, '')}`,
+          note: `Wasdo ${activeCafe.name} ${row.weekKey}`.slice(0, 80),
+        });
+        const qr = await QRCode.toDataURL(link, {
+          width: 128,
+          margin: 1,
+          errorCorrectionLevel: 'M',
+          color: { dark: '#111827', light: '#FFFFFF' },
+        });
+        return [row.weekKey, qr] as const;
+      })
+    )
+      .then((entries) => {
+        if (active) {
+          setWeeklyQrMap(Object.fromEntries(entries));
+        }
+      })
+      .catch(() => {
+        if (active) setWeeklyQrMap({});
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeSection, activeCafe, weeklyFeeRows]);
 
   if (!activeCafe) return null;
 
@@ -799,6 +929,7 @@ export function CafeAdminDashboard({
         cafeName: activeCafe.name,
         weekKey,
         ordersCount,
+        feeAmount: feeInr,
         utr,
       });
       setWeeklyFeeSuccess(
@@ -993,19 +1124,64 @@ export function CafeAdminDashboard({
             {pendingSnackCount}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setActiveSection('wasdo_fee')}
-          className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] hover:border-[#111827] rounded-2xl text-left transition-colors cursor-pointer"
-        >
-          <p className="text-xs text-[#6B7280]">Wasdo Weekly Fee Due</p>
-          <p className="mt-1.5 font-mono text-2xl font-bold text-[#111827] tabular-nums">
-            ₹{totalUnpaidWasdoFee.toLocaleString('en-IN')}
-          </p>
-          <p className="mt-0.5 text-[11px] text-[#6B7280] tabular-nums">
-            ₹{WASDO_BOOKING_FEE_INR}/sale settled end of week
-          </p>
-        </button>
+        <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl flex flex-col justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={() => setActiveSection('wasdo_fee')}
+            className="text-left cursor-pointer group"
+          >
+            <p className="text-xs text-[#6B7280] group-hover:text-[#111827] transition-colors">
+              Wasdo Fee Owed ({WASDO_UPI_ID})
+            </p>
+            <p className="mt-1.5 font-mono text-2xl font-bold text-[#111827] tabular-nums">
+              ₹{totalUnpaidWasdoFee.toLocaleString('en-IN')}
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#6B7280] tabular-nums">
+              {inFreeTrial
+                ? `${WASDO_CAFE_FREE_TRIAL_DAYS}d Free Trial (${trialDaysLeft}d left · ₹0 cafe fee, ₹${WASDO_BOOKING_FEE_INR} gamer fee)`
+                : `₹${WASDO_CAFE_HOURLY_FEE_INR}/rig/hr + ₹${WASDO_BOOKING_FEE_INR} gamer convenience fee`}
+            </p>
+          </button>
+
+          {totalUnpaidWasdoFee > 0 && totalDueUpiLink ? (
+            <div className="pt-2 border-t border-[#E5E7EB] flex flex-wrap items-center gap-1.5">
+              <a
+                href={totalDueUpiLink}
+                target="_top"
+                onClick={() => {
+                  const isMobile =
+                    typeof navigator !== 'undefined' &&
+                    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+                  if (!isMobile) {
+                    setActiveSection('wasdo_fee');
+                    setDesktopUpiHint(
+                      `Scan the locked QR below or open the UPI link on a phone to pay exactly ₹${totalUnpaidWasdoFee}.00 (non-editable) to ${WASDO_UPI_ID}.`
+                    );
+                  }
+                }}
+                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#111827] text-white text-[11px] font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1 cursor-pointer tabular-nums"
+              >
+                <Lock className="w-3 h-3 shrink-0" />
+                <span>Pay ₹{totalUnpaidWasdoFee}.00 UPI</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setActiveSection('wasdo_fee')}
+                className="min-h-[32px] px-2 py-1 rounded-lg border border-[#E5E7EB] bg-white text-[11px] font-medium text-[#111827] hover:border-[#111827] cursor-pointer"
+              >
+                QR &amp; UTR
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActiveSection('wasdo_fee')}
+              className="text-left text-[11px] font-medium text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
+            >
+              View weekly ledger →
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Quick Desk Pass QR / Code Verification Bar */}
@@ -1390,7 +1566,13 @@ export function CafeAdminDashboard({
                         {booking.paymentMode === 'pay_at_cafe'
                           ? 'Pay at Cafe'
                           : 'Direct UPI'}{' '}
-                        · ₹{getBookingFeeAmount(booking)} Wasdo fee
+                        · {getBookingRigCount(booking)}{' '}
+                        {getBookingRigCount(booking) === 1 ? 'rig' : 'rigs'} ×{' '}
+                        {booking.durationHours}h · ₹
+                        {getBookingFeeAmount(booking, activeCafe)} Wasdo fee
+                        {getBookingCafeFeeAmount(booking, activeCafe) === 0
+                          ? ' (Free Trial)'
+                          : ''}
                       </p>
                     )}
                   </div>
@@ -2647,49 +2829,152 @@ export function CafeAdminDashboard({
       {/* SECTION 4: Wasdo Weekly Fee Settlement (₹5/sale at week end) */}
       {activeSection === 'wasdo_fee' && (
         <section className="space-y-4">
-          <div className="p-5 sm:p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">
-                Weekly Wasdo Fee Settlement (₹{WASDO_BOOKING_FEE_INR} per sale)
-              </h2>
-              <p className="text-xs text-[#6B7280] mt-0.5 max-w-2xl">
-                Gamers pay the booking total + ₹{WASDO_BOOKING_FEE_INR} Wasdo fee
-                directly to your cafe. At the end of each week (Sunday night),
-                transfer ₹{WASDO_BOOKING_FEE_INR} per non-cancelled booking to{' '}
-                <span className="font-mono font-semibold text-[#111827]">
-                  {WASDO_UPI_ID}
-                </span>
-                .
-              </p>
+          <div className="p-5 sm:p-6 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold text-[#111827]">
+                  Weekly Wasdo Fee Settlement ({inFreeTrial ? `${WASDO_CAFE_FREE_TRIAL_DAYS}-Day Free Trial` : `₹${WASDO_CAFE_HOURLY_FEE_INR}/rig/hr + ₹${WASDO_BOOKING_FEE_INR} gamer convenience fee`})
+                </h2>
+                <p className="text-xs text-[#6B7280] mt-0.5 max-w-2xl leading-relaxed">
+                  {inFreeTrial ? (
+                    <>
+                      Your cafe is on its{' '}
+                      <span className="font-semibold text-[#111827]">
+                        {WASDO_CAFE_FREE_TRIAL_DAYS}-day free trial
+                      </span>{' '}
+                      ({trialDaysLeft}{' '}
+                      {trialDaysLeft === 1 ? 'day' : 'days'} left, ends{' '}
+                      <span className="font-mono text-[#111827]">
+                        {trialEndLabel}
+                      </span>
+                      ): <span className="font-semibold text-[#111827]">₹0 cafe fee</span>. Gamers still pay the ₹{WASDO_BOOKING_FEE_INR} Wasdo convenience fee at checkout, which you transfer weekly to{' '}
+                      <span className="font-mono font-semibold text-[#111827]">
+                        {WASDO_UPI_ID}
+                      </span>
+                      . After your trial ends, the standard ₹{WASDO_CAFE_HOURLY_FEE_INR}/rig/hr cafe fee applies.
+                    </>
+                  ) : (
+                    <>
+                      Gamers pay the booking total + ₹{WASDO_BOOKING_FEE_INR} Wasdo convenience fee directly to your cafe. At the end of each week (Sunday night), transfer ₹{WASDO_CAFE_HOURLY_FEE_INR} per rig/station per hour per booking + the ₹{WASDO_BOOKING_FEE_INR} convenience fees collected to{' '}
+                      <span className="font-mono font-semibold text-[#111827]">
+                        {WASDO_UPI_ID}
+                      </span>
+                      . Extra players on a console pod do not add extra Wasdo fees.
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(WASDO_UPI_ID);
+                      setCopiedWasdoUpi(true);
+                      window.setTimeout(() => setCopiedWasdoUpi(false), 1800);
+                    } catch {
+                      // Clipboard unavailable
+                    }
+                  }}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedWasdoUpi ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Copied {WASDO_UPI_ID}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy {WASDO_UPI_ID}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(WASDO_UPI_ID);
-                    setCopiedWasdoUpi(true);
-                    window.setTimeout(() => setCopiedWasdoUpi(false), 1800);
-                  } catch {
-                    // Clipboard unavailable
-                  }
-                }}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {copiedWasdoUpi ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Copied {WASDO_UPI_ID}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copy {WASDO_UPI_ID}</span>
-                  </>
-                )}
-              </button>
-            </div>
+            {totalUnpaidWasdoFee > 0 && totalDueUpiLink && (
+              <div className="p-4 sm:p-5 bg-white border border-[#111827] rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex items-start gap-4">
+                  {totalDueQrUrl && (
+                    <div className="p-2 bg-white border border-[#E5E7EB] rounded-xl shrink-0">
+                      <img
+                        src={totalDueQrUrl}
+                        alt={`Locked UPI QR for ₹${totalUnpaidWasdoFee}.00 to ${WASDO_UPI_ID}`}
+                        className="w-28 h-28 sm:w-32 sm:h-32 block"
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-1.5 min-w-0">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Fixed-Amount Wasdo Settlement Link (Amount Locked)</span>
+                    </p>
+                    <p className="font-mono text-xl sm:text-2xl font-bold text-[#111827] tabular-nums">
+                      ₹{totalUnpaidWasdoFee}.00{' '}
+                      <span className="text-xs font-normal text-[#6B7280]">
+                        → {WASDO_UPI_ID}
+                      </span>
+                    </p>
+                    <p className="text-xs text-[#6B7280] leading-relaxed">
+                      Amount is locked to ₹{totalUnpaidWasdoFee}.00 and cannot be edited inside GPay, PhonePe, or Paytm. Scan the QR or open the UPI link on mobile.
+                    </p>
+                    <p className="text-[11px] font-mono text-[#6B7280] break-all">
+                      {totalDueUpiLink}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row md:flex-col gap-2 shrink-0">
+                  <a
+                    href={totalDueUpiLink}
+                    target="_top"
+                    onClick={() => {
+                      const isMobile =
+                        typeof navigator !== 'undefined' &&
+                        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+                      if (!isMobile) {
+                        setDesktopUpiHint(
+                          `On desktop, scan the locked QR code above from GPay/PhonePe/Paytm on your phone to pay exactly ₹${totalUnpaidWasdoFee}.00 to ${WASDO_UPI_ID}, then enter the UTR below.`
+                        );
+                      } else {
+                        setDesktopUpiHint(null);
+                      }
+                    }}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer tabular-nums"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>Pay ₹{totalUnpaidWasdoFee}.00 via UPI</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(totalDueUpiLink);
+                        setCopiedTotalUpiLink(true);
+                        window.setTimeout(() => setCopiedTotalUpiLink(false), 2000);
+                      } catch {
+                        // Clipboard unavailable
+                      }
+                    }}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    {copiedTotalUpiLink ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Copied Locked Link</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Locked UPI Link</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {desktopUpiHint && (
@@ -2710,18 +2995,21 @@ export function CafeAdminDashboard({
 
           <div className="space-y-3">
             {weeklyFeeRows.map((row) => {
+              const payableAmount =
+                row.unpaidFeeInr > 0 ? row.unpaidFeeInr : row.totalFeeInr;
+              const safeCafeRef =
+                activeCafe.id.replace(/[^A-Za-z0-9]/g, '').slice(-6) || 'CAFE';
               const upiLink =
                 row.totalFeeInr > 0
                   ? buildUpiDeepLink({
                       upiTarget: WASDO_UPI_ID,
-                      payeeName: 'Wasdo Weekly Fee',
-                      amountInr:
-                        row.unpaidFeeInr > 0
-                          ? row.unpaidFeeInr
-                          : row.totalFeeInr,
+                      payeeName: 'Wasdo',
+                      amountInr: payableAmount,
+                      transactionRef: `WSD${safeCafeRef}${row.weekKey.replace(/-/g, '')}`,
                       note: `Wasdo ${activeCafe.name} ${row.weekKey}`,
                     })
                   : '';
+              const weekQrUrl = weeklyQrMap[row.weekKey] || '';
               const isFullyVerified =
                 row.settlement?.status === 'verified' &&
                 row.unpaidFeeInr === 0;
@@ -2740,10 +3028,14 @@ export function CafeAdminDashboard({
                         {row.weekKey === thisWeekKey ? ' · Current Week' : ''}
                       </p>
                       <h3 className="text-base font-semibold text-[#111827] mt-0.5 tabular-nums">
-                        {row.weeklyFeeOrders}{' '}
-                        {row.weeklyFeeOrders === 1 ? 'sale' : 'sales'} × ₹
-                        {WASDO_BOOKING_FEE_INR} = ₹{row.totalFeeInr}.00 owed to Wasdo
+                        ₹{row.totalFeeInr}.00 owed to Wasdo ({row.weeklyFeeOrders}{' '}
+                        {row.weeklyFeeOrders === 1 ? 'booking' : 'bookings'})
                       </h3>
+                      <p className="text-xs text-[#374151] font-mono tabular-nums mt-0.5">
+                        Cafe fee: {row.rigHoursCount} rig-hrs × ₹
+                        {WASDO_CAFE_HOURLY_FEE_INR} = ₹{row.cafeFeeInr} · Gamer
+                        convenience fees: ₹{row.convenienceFeeInr}
+                      </p>
                       <p className="text-xs text-[#6B7280] tabular-nums mt-0.5">
                         Total collected by cafe: ₹
                         {row.grossCollectedInr.toLocaleString('en-IN')} (
@@ -2779,73 +3071,129 @@ export function CafeAdminDashboard({
                         Sales Included This Week ({row.orders.length})
                       </p>
                       <div className="bg-white border border-[#E5E7EB] rounded-xl divide-y divide-[#E5E7EB]">
-                        {row.orders.map((ord) => (
-                          <div
-                            key={ord.id}
-                            className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs"
-                          >
-                            <div className="min-w-0 truncate">
-                              <span className="font-mono font-semibold text-[#111827]">
-                                {ord.passCode}
-                              </span>
-                              <span className="text-[#6B7280]"> · </span>
-                              <span className="text-[#111827] font-medium">
-                                {ord.gamerName}
-                              </span>
-                              <span className="text-[#6B7280]">
-                                {' '}
-                                · {ord.date} {ord.timeSlot} ·{' '}
-                                {ord.paymentMode === 'pay_at_cafe'
-                                  ? 'Pay at Cafe'
-                                  : 'Online UPI'}
-                              </span>
+                        {row.orders.map((ord) => {
+                          const rigs = getBookingRigCount(ord);
+                          const hours = Math.max(1, Math.round(ord.durationHours || 1));
+                          const cafeFee = getBookingCafeFeeAmount(ord, activeCafe);
+                          const convFee = wasFeePaidDirectlyOnlineByGamer(ord)
+                            ? 0
+                            : getBookingConvenienceFeeAmount(ord);
+                          return (
+                            <div
+                              key={ord.id}
+                              className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs"
+                            >
+                              <div className="min-w-0 truncate">
+                                <span className="font-mono font-semibold text-[#111827]">
+                                  {ord.passCode}
+                                </span>
+                                <span className="text-[#6B7280]"> · </span>
+                                <span className="text-[#111827] font-medium">
+                                  {ord.gamerName}
+                                </span>
+                                <span className="text-[#6B7280]">
+                                  {' '}
+                                  · {rigs} {rigs === 1 ? 'rig' : 'rigs'} × {hours}h ·{' '}
+                                  {ord.date} {ord.timeSlot} ·{' '}
+                                  {ord.paymentMode === 'pay_at_cafe'
+                                    ? 'Pay at Cafe'
+                                    : 'Online UPI'}
+                                </span>
+                              </div>
+                              <div className="font-mono text-[#111827] tabular-nums shrink-0">
+                                ₹{ord.totalAmount ?? ord.cafePayoutAmount} total ·{' '}
+                                <span className="font-semibold">
+                                  ₹{cafeFee + convFee} Wasdo fee
+                                </span>{' '}
+                                <span className="text-[#6B7280]">
+                                  ({cafeFee === 0 ? 'Free trial ₹0 cafe' : `₹${cafeFee} cafe`} + ₹{convFee} gamer)
+                                </span>
+                              </div>
                             </div>
-                            <div className="font-mono text-[#111827] tabular-nums shrink-0">
-                              ₹{ord.totalAmount ?? ord.cafePayoutAmount} total ·{' '}
-                              <span className="font-semibold">
-                                ₹{getBookingFeeAmount(ord)} Wasdo fee
-                              </span>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
 
                   {row.totalFeeInr > 0 && !isFullyVerified && (
-                    <div className="pt-3 border-t border-[#E5E7EB] flex flex-col lg:flex-row lg:items-center gap-3">
-                      <a
-                        href={upiLink}
-                        target="_top"
-                        onClick={() => {
-                          const isMobile =
-                            typeof navigator !== 'undefined' &&
-                            /Android|iPhone|iPad|iPod/i.test(
-                              navigator.userAgent
-                            );
-                          if (!isMobile) {
-                            setDesktopUpiHint(
-                              `UPI app links only open on mobile phones (Android/iPhone). On a laptop, send ₹${
-                                row.unpaidFeeInr > 0
-                                  ? row.unpaidFeeInr
-                                  : row.totalFeeInr
-                              }.00 to ${WASDO_UPI_ID} from your phone's UPI app and enter the UTR below.`
-                            );
-                          } else {
-                            setDesktopUpiHint(null);
-                          }
-                        }}
-                        className="min-h-[42px] px-4 py-2 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer tabular-nums"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                        <span>
-                          Pay ₹
-                          {row.unpaidFeeInr > 0
-                            ? row.unpaidFeeInr
-                            : row.totalFeeInr}
-                          .00 via UPI
-                        </span>
-                      </a>
+                    <div className="pt-3 border-t border-[#E5E7EB] space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-white border border-[#E5E7EB] rounded-xl">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {weekQrUrl && (
+                            <img
+                              src={weekQrUrl}
+                              alt={`Locked UPI QR ₹${payableAmount}.00`}
+                              className="w-16 h-16 rounded-lg border border-[#E5E7EB] shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#111827] inline-flex items-center gap-1 tabular-nums">
+                              <Lock className="w-3 h-3 shrink-0" />
+                              <span>
+                                Amount Locked: ₹{payableAmount}.00 → {WASDO_UPI_ID}
+                              </span>
+                            </p>
+                            <p className="text-[11px] font-mono text-[#6B7280] truncate mt-0.5">
+                              {upiLink}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <a
+                            href={upiLink}
+                            target="_top"
+                            onClick={() => {
+                              const isMobile =
+                                typeof navigator !== 'undefined' &&
+                                /Android|iPhone|iPad|iPod/i.test(
+                                  navigator.userAgent
+                                );
+                              if (!isMobile) {
+                                setDesktopUpiHint(
+                                  `UPI app links open on Android/iPhone. On a laptop, scan the ₹${payableAmount}.00 locked QR code on this week's row in GPay/PhonePe/Paytm (to ${WASDO_UPI_ID}) and enter the UTR below.`
+                                );
+                              } else {
+                                setDesktopUpiHint(null);
+                              }
+                            }}
+                            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer tabular-nums"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                            <span>Pay ₹{payableAmount}.00 via UPI</span>
+                          </a>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(upiLink);
+                                setCopiedWeekUpiKey(row.weekKey);
+                                window.setTimeout(
+                                  () => setCopiedWeekUpiKey(null),
+                                  1800
+                                );
+                              } catch {
+                                // Clipboard unavailable
+                              }
+                            }}
+                            className="min-h-[40px] px-3 py-2 rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            {copiedWeekUpiKey === row.weekKey ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Copied Link</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy Link</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
 
                       <div className="flex-1 flex flex-col sm:flex-row gap-2">
                         <input
@@ -2902,9 +3250,9 @@ export function CafeAdminDashboard({
                 <span>Direct Fixed-Amount UPI Settings</span>
               </h2>
               <p className="text-xs text-[#6B7280] mt-1 leading-relaxed">
-                Gamers pay the locked booking total + ₹{WASDO_BOOKING_FEE_INR} directly
+                Gamers pay the locked booking total + ₹{WASDO_BOOKING_FEE_INR} convenience fee directly
                 to this UPI ID via <span className="font-mono">upi://pay</span> deep link or dynamic QR code.
-                You settle ₹{WASDO_BOOKING_FEE_INR} per booking to Wasdo at the end of the week.
+                New cafes get a {WASDO_CAFE_FREE_TRIAL_DAYS}-day free trial (₹0 cafe fee); after that, you settle ₹{WASDO_CAFE_HOURLY_FEE_INR} per rig/station per hour per booking + collected ₹{WASDO_BOOKING_FEE_INR} convenience fees to Wasdo at the end of the week.
               </p>
               {activeCafe.payoutDetails?.upiId && (
                 <p className="mt-2 text-xs text-[#111827] font-mono">

@@ -41,6 +41,7 @@ export interface PendingBookingDraft {
   selectedSeats: string[];
   hourlyRate: number;
   quantity: number;
+  customerCount: number;
   date: string;
   timeSlot: string;
   durationHours: number;
@@ -584,6 +585,7 @@ export function CafeDetailBooking({
       selectedSeats: selectedSeatCodes,
       hourlyRate: Math.round(hourlySum / selectedStations.length),
       quantity: selectedStations.length,
+      customerCount: Math.max(1, Math.min(100, totalSquadPlayers || selectedStations.length)),
       date: selectedDate,
       timeSlot: selectedTimeSlot,
       durationHours,
@@ -2049,7 +2051,7 @@ export function CafeDetailBooking({
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[#4B5563]">
-                      Wasdo Booking Fee
+                      Wasdo Convenience Fee
                     </span>
                     <span className="font-mono text-[#111827] tabular-nums">
                       ₹{platformFee}
@@ -2103,7 +2105,7 @@ export function CafeDetailBooking({
 
               <p className="text-[11px] text-[#6B7280] text-center tabular-nums leading-relaxed">
                 Locked fixed-amount UPI payment directly to {cafe.name} (includes
-                ₹{platformFee} Wasdo booking fee). Check in within 15 mins of
+                ₹{platformFee} Wasdo convenience fee). Check in within 15 mins of
                 slot start or your booking auto-cancels.
               </p>
             </div>

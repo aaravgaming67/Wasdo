@@ -247,6 +247,9 @@
         "quantity": {
           "type": "number"
         },
+        "customerCount": {
+          "type": "number"
+        },
         "hourlyRate": {
           "type": "number"
         },
@@ -283,6 +286,9 @@
           "type": "number"
         },
         "platformFee": {
+          "type": "number"
+        },
+        "cafePlatformFee": {
           "type": "number"
         },
         "cafePayoutAmount": {

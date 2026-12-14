@@ -139,6 +139,8 @@ export interface Booking {
   seatAssigned: string;
   selectedSeats?: string[];
   quantity: number;
+  /** Total customers covered by this booking (PC/Sim/VR = 1 each, Console = selected squad players) */
+  customerCount?: number;
   hourlyRate: number;
   date: string; // YYYY-MM-DD
   timeSlot: string; // e.g. "06:00 PM"
@@ -150,11 +152,13 @@ export interface Booking {
   loyaltyRewardSnackId?: string;
   loyaltyRewardSnackName?: string;
   loyaltyDiscountAmount?: number;
-  /** ₹5 Wasdo platform booking fee settled weekly by the cafe owner to 8248014569@ptyes */
+  /** ₹5 Wasdo gamer convenience fee collected at checkout and settled weekly by the cafe owner */
   platformFee: number;
+  /** ₹5 per rig/station per hour per booking charged to the cafe (settled weekly to 8248014569@ptyes) */
+  cafePlatformFee?: number;
   /** Subtotal for stations + snacks */
   cafePayoutAmount: number;
-  /** Total booking value (cafePayoutAmount + platformFee) paid to cafe */
+  /** Total booking value (cafePayoutAmount + platformFee convenience fee) paid by gamer */
   totalAmount: number;
   /** Amount collected online right now (totalAmount for direct UPI to cafe) */
   amountPaidNow: number;

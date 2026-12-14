@@ -6,12 +6,20 @@ import type {
   Cafe,
   WeeklySettlement,
 } from '../types/wasdo';
-import { WASDO_BOOKING_FEE_INR } from '../lib/payments';
+import {
+  WASDO_BOOKING_FEE_INR,
+  WASDO_CAFE_FREE_TRIAL_DAYS,
+  WASDO_CAFE_HOURLY_FEE_INR,
+} from '../lib/payments';
 import {
   formatWeekRange,
+  getBookingCafeFeeAmount,
+  getBookingConvenienceFeeAmount,
   getBookingFeeAmount,
+  getBookingRigCount,
   getBookingWeekKey,
   getMondayKeyFromDate,
+  isCafeInFreeTrial,
   wasFeePaidDirectlyOnlineByGamer,
 } from '../lib/weeks';
 
@@ -26,6 +34,7 @@ interface PlatformLedgerViewProps {
     cafeName: string;
     weekKey: string;
     ordersCount: number;
+    feeAmount: number;
     utr: string;
   }) => Promise<void>;
 }
@@ -150,6 +159,9 @@ export function PlatformLedgerView({
       activeOrders: number;
       cancelledOrders: number;
       cafeVolume: number;
+      rigHours: number;
+      cafeFeeToCollect: number;
+      convenienceFeeToCollect: number;
       weeklyCollectOrders: number;
       weeklyFeeToCollect: number;
       paidOnlineFee: number;
@@ -180,6 +192,9 @@ export function PlatformLedgerView({
           activeOrders: 0,
           cancelledOrders: 0,
           cafeVolume: 0,
+          rigHours: 0,
+          cafeFeeToCollect: 0,
+          convenienceFeeToCollect: 0,
           weeklyCollectOrders: 0,
           weeklyFeeToCollect: 0,
           paidOnlineFee: 0,
@@ -200,12 +215,21 @@ export function PlatformLedgerView({
         b.cafePayoutAmount ?? b.stationSubtotal + b.snacksSubtotal;
       row.cafeVolume += cafeShare;
 
-      const fee = getBookingFeeAmount(b);
+      const rigs = getBookingRigCount(b);
+      const hours = Math.max(1, Math.round(b.durationHours || 1));
+      const cafeFee = getBookingCafeFeeAmount(b, cafeMeta);
+      const convenienceFee = getBookingConvenienceFeeAmount(b);
+
+      row.rigHours += rigs * hours;
+      row.weeklyCollectOrders += 1;
+      row.cafeFeeToCollect += cafeFee;
+
       if (wasFeePaidDirectlyOnlineByGamer(b)) {
-        row.paidOnlineFee += fee;
+        row.paidOnlineFee += convenienceFee;
+        row.weeklyFeeToCollect += cafeFee;
       } else {
-        row.weeklyCollectOrders += 1;
-        row.weeklyFeeToCollect += fee;
+        row.convenienceFeeToCollect += convenienceFee;
+        row.weeklyFeeToCollect += cafeFee + convenienceFee;
       }
     }
 
@@ -305,6 +329,7 @@ export function PlatformLedgerView({
           cafeName: row.cafeName,
           weekKey: row.weekKey,
           ordersCount: row.weeklyCollectOrders,
+          feeAmount: row.weeklyFeeToCollect,
           utr: row.settlement?.utr || 'ADMIN_VERIFIED',
         });
       } catch {
@@ -329,8 +354,10 @@ export function PlatformLedgerView({
             Weekly Orders &amp; Collections
           </h1>
           <p className="mt-1 text-sm text-[#4B5563]">
-            Track every order across cafes and verify the ₹{WASDO_BOOKING_FEE_INR}
-            /sale weekly settlements submitted by cafe owners.
+            Track every order across cafes and verify weekly settlements (
+            {WASDO_CAFE_FREE_TRIAL_DAYS}-day cafe free trial, then ₹
+            {WASDO_CAFE_HOURLY_FEE_INR}/rig/hr cafe fee + ₹
+            {WASDO_BOOKING_FEE_INR} gamer convenience fee always).
           </p>
         </div>
 
@@ -423,7 +450,7 @@ export function PlatformLedgerView({
 
         <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl">
           <p className="text-xs text-[#6B7280]">
-            Wasdo ₹{WASDO_BOOKING_FEE_INR}/Sale Fees
+            Wasdo Platform Fees
           </p>
           <p className="mt-1.5 font-mono text-2xl font-bold text-[#111827] tabular-nums">
             ₹
@@ -466,7 +493,7 @@ export function PlatformLedgerView({
             Weekly Cafe Settlements
           </h2>
           <span className="text-xs text-[#6B7280]">
-            ₹{WASDO_BOOKING_FEE_INR} per non-cancelled booking
+            ₹{WASDO_CAFE_HOURLY_FEE_INR}/rig/hr + ₹{WASDO_BOOKING_FEE_INR} gamer convenience fee
           </span>
         </div>
 
@@ -526,9 +553,10 @@ export function PlatformLedgerView({
 
                   <div className="flex flex-wrap items-center gap-3 pt-3 lg:pt-0 border-t lg:border-t-0 border-[#E5E7EB] shrink-0">
                     <div className="lg:text-right mr-2">
-                      <p className="text-[11px] text-[#6B7280]">
-                        Wasdo Weekly Fee ({row.weeklyCollectOrders} × ₹
-                        {WASDO_BOOKING_FEE_INR})
+                      <p className="text-[11px] text-[#6B7280] font-mono tabular-nums">
+                        {cafeMeta && isCafeInFreeTrial(cafeMeta) && row.cafeFeeToCollect === 0
+                          ? `Free trial (₹0 cafe) + ₹${row.convenienceFeeToCollect} conv.`
+                          : `${row.rigHours} rig-h × ₹${WASDO_CAFE_HOURLY_FEE_INR} (₹${row.cafeFeeToCollect}) + ₹${row.convenienceFeeToCollect} conv.`}
                       </p>
                       <p className="font-mono text-lg font-bold text-[#111827] tabular-nums">
                         ₹{row.weeklyFeeToCollect.toLocaleString('en-IN')}
@@ -627,7 +655,9 @@ export function PlatformLedgerView({
             {filteredOrders.map((b) => {
               const cafeShare =
                 b.cafePayoutAmount ?? b.stationSubtotal + b.snacksSubtotal;
-              const fee = getBookingFeeAmount(b);
+              const cafeMeta = cafeLookup.get(b.cafeId);
+              const cafeFee = getBookingCafeFeeAmount(b, cafeMeta);
+              const fee = getBookingFeeAmount(b, cafeMeta);
               const paidOnline = wasFeePaidDirectlyOnlineByGamer(b);
               const weekKey = getBookingWeekKey(b);
               const cloudSettlement = settlementLookup.get(`${weekKey}::${b.cafeId}`);
@@ -668,8 +698,9 @@ export function PlatformLedgerView({
                     </p>
 
                     <p className="text-xs text-[#4B5563] font-mono tabular-nums">
-                      Seat {b.seatAssigned} · {b.date} at {b.timeSlot} (
-                      {b.durationHours}h)
+                      Seat {b.seatAssigned} · {getBookingRigCount(b)}{' '}
+                      {getBookingRigCount(b) === 1 ? 'rig' : 'rigs'} ×{' '}
+                      {b.durationHours}h · {b.date} at {b.timeSlot}
                       {b.snacks.length > 0
                         ? ` · Snacks: ${b.snacks
                             .map((s) => `${s.quantity}× ${s.name}`)
@@ -680,7 +711,7 @@ export function PlatformLedgerView({
 
                   <div className="sm:text-right shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#E5E7EB]">
                     <p className="font-mono text-base font-bold text-[#111827] tabular-nums">
-                      ₹{b.totalAmount ?? cafeShare + fee}{' '}
+                      ₹{b.totalAmount ?? cafeShare + getBookingConvenienceFeeAmount(b)}{' '}
                       <span className="text-xs font-normal text-[#6B7280]">
                         {b.paymentMode === 'pay_at_cafe' && !b.cafeBalanceSettled
                           ? 'at cafe'
@@ -691,12 +722,12 @@ export function PlatformLedgerView({
                       {b.bookingStatus === 'cancelled'
                         ? 'Cancelled · ₹0 fee'
                         : paidOnline
-                          ? `₹${fee} fee paid (${b.platformFeeUtr})`
+                          ? `₹${fee} cafe fee (${b.platformFeeUtr} conv. paid)`
                           : weekCollected
                             ? `₹${fee} fee collected`
                             : cloudSettlement
                               ? `₹${fee} UTR submitted`
-                              : `₹${fee} Wasdo fee due weekly`}
+                              : `₹${fee} Wasdo fee (${cafeFee === 0 ? 'Free trial ₹0 cafe' : `₹${cafeFee} cafe`} + ₹${getBookingConvenienceFeeAmount(b)} gamer)`}
                     </p>
                   </div>
                 </div>

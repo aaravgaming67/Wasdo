@@ -73,8 +73,9 @@ import {
   buildSampleCafeUpiId,
   isPlatformAdminEmail,
   normalizeUpiVpa,
+  WASDO_CAFE_HOURLY_FEE_INR,
 } from './lib/payments';
-import { isBookingNoShowExpired } from './lib/weeks';
+import { isBookingNoShowExpired, isCafeInFreeTrial } from './lib/weeks';
 
 function generatePassCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
@@ -456,6 +457,21 @@ export default function App() {
   ) => {
     if (!currentUser) return;
 
+    const customerCount = Math.max(
+      1,
+      Math.min(100, Math.round(draft.customerCount ?? draft.quantity ?? 1))
+    );
+    const rigCount = Math.max(
+      1,
+      Math.min(20, Math.round(draft.quantity || draft.selectedSeats.length || 1))
+    );
+    const inFreeTrial = isCafeInFreeTrial(draft.cafe);
+    const cafePlatformFee = inFreeTrial
+      ? 0
+      : WASDO_CAFE_HOURLY_FEE_INR *
+        rigCount *
+        Math.max(1, Math.round(draft.durationHours || 1));
+
     const newBooking: Booking = {
       id: `bkg-${Date.now()}`,
       passCode: generatePassCode(),
@@ -471,6 +487,7 @@ export default function App() {
       seatAssigned: draft.selectedSeats.join(', '),
       selectedSeats: draft.selectedSeats,
       quantity: draft.quantity,
+      customerCount,
       hourlyRate: draft.hourlyRate,
       date: draft.date,
       timeSlot: draft.timeSlot,
@@ -482,6 +499,7 @@ export default function App() {
       loyaltyRewardSnackName: draft.loyaltyRewardSnackName,
       loyaltyDiscountAmount: draft.loyaltyDiscountAmount,
       platformFee: draft.platformFee,
+      cafePlatformFee,
       cafePayoutAmount: draft.cafePayoutAmount,
       totalAmount: draft.totalAmount,
       amountPaidNow: payment.amountPaidNow,
@@ -578,6 +596,7 @@ export default function App() {
     cafeName: string;
     weekKey: string;
     ordersCount: number;
+    feeAmount: number;
     utr: string;
   }) => {
     await upsertWeeklySettlement({
@@ -593,6 +612,7 @@ export default function App() {
     cafeName: string;
     weekKey: string;
     ordersCount: number;
+    feeAmount: number;
     utr: string;
   }) => {
     await upsertWeeklySettlement({

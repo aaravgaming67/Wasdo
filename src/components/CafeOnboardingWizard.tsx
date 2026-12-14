@@ -27,6 +27,9 @@ import {
   buildSampleCafeUpiId,
   isValidUpiVpa,
   WASDO_BOOKING_FEE_INR,
+  WASDO_CAFE_FREE_TRIAL_DAYS,
+  WASDO_CAFE_HOURLY_FEE_INR,
+  WASDO_UPI_ID,
 } from '../lib/payments';
 import {
   CITY_OTHER_VALUE,
@@ -1951,10 +1954,19 @@ export function CafeOnboardingWizard({
                 <h2 className="text-base font-semibold text-[#111827]">
                   Cafe UPI ID &amp; Payee Name *
                 </h2>
-                <p className="text-xs text-[#6B7280] mt-0.5">
+                <p className="text-xs text-[#6B7280] mt-0.5 leading-relaxed">
                   Gamers pay the exact locked total (booking + ₹
-                  {WASDO_BOOKING_FEE_INR} Wasdo fee) directly to this UPI ID via
-                  UPI app or QR code.
+                  {WASDO_BOOKING_FEE_INR} Wasdo convenience fee) directly to this
+                  UPI ID via UPI app or QR code. Your cafe gets a{' '}
+                  <span className="font-semibold text-[#111827]">
+                    {WASDO_CAFE_FREE_TRIAL_DAYS}-day free trial
+                  </span>{' '}
+                  (₹0 cafe fee for 15 days), then ₹{WASDO_CAFE_HOURLY_FEE_INR}/rig/hr
+                  + collected ₹{WASDO_BOOKING_FEE_INR} convenience fees weekly to{' '}
+                  <span className="font-mono font-medium text-[#111827]">
+                    {WASDO_UPI_ID}
+                  </span>
+                  .
                 </p>
               </div>
             </div>
@@ -2161,6 +2173,13 @@ export function CafeOnboardingWizard({
                 <span className="font-mono text-[#111827]">
                   {cafeUpiId} ({accountHolderName})
                 </span>
+              </p>
+              <p className="text-[#4B5563]">
+                Plan:{' '}
+                <span className="font-medium text-[#111827]">
+                  {WASDO_CAFE_FREE_TRIAL_DAYS}-Day Free Trial
+                </span>{' '}
+                (₹0 cafe fee for first 15 days, then ₹{WASDO_CAFE_HOURLY_FEE_INR}/rig/hr · gamers pay ₹{WASDO_BOOKING_FEE_INR} convenience fee)
               </p>
             </div>
           </div>

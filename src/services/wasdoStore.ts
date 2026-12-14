@@ -636,6 +636,10 @@ function mapDocToBooking(docId: string, raw: Record<string, unknown>): Booking {
       ? (raw.selectedSeats as string[])
       : [],
     quantity: Number(raw.quantity) || 1,
+    customerCount:
+      typeof raw.customerCount === 'number' && Number.isFinite(raw.customerCount)
+        ? Math.max(1, Math.min(100, Math.round(raw.customerCount)))
+        : undefined,
     hourlyRate: Number(raw.hourlyRate) || 100,
     date: typeof raw.date === 'string' ? raw.date : '',
     timeSlot: typeof raw.timeSlot === 'string' ? raw.timeSlot : '',
@@ -656,6 +660,10 @@ function mapDocToBooking(docId: string, raw: Record<string, unknown>): Booking {
         ? raw.loyaltyDiscountAmount
         : undefined,
     platformFee: Number(raw.platformFee) || 5,
+    cafePlatformFee:
+      typeof raw.cafePlatformFee === 'number' && Number.isFinite(raw.cafePlatformFee)
+        ? Math.max(0, Math.round(raw.cafePlatformFee))
+        : undefined,
     cafePayoutAmount: Number(raw.cafePayoutAmount) || 0,
     totalAmount: Number(raw.totalAmount) || 5,
     amountPaidNow: Number(raw.amountPaidNow) || 5,
@@ -881,6 +889,13 @@ export async function createBooking(
     seatAssigned: clampString(seats.join(', '), 240),
     selectedSeats: seats,
     quantity: Math.max(1, Math.min(20, Math.round(booking.quantity || seats.length))),
+    customerCount: Math.max(
+      1,
+      Math.min(
+        100,
+        Math.round(booking.customerCount ?? booking.quantity ?? seats.length)
+      )
+    ),
     hourlyRate: Math.max(1, Math.min(50000, Math.round(booking.hourlyRate || 100))),
     date: clampString(booking.date, 10),
     timeSlot: clampString(booking.timeSlot, 32),
@@ -899,6 +914,18 @@ export async function createBooking(
         ? Math.max(0, Math.round(booking.loyaltyDiscountAmount))
         : undefined,
     platformFee: 5,
+    cafePlatformFee: Math.max(
+      0,
+      Math.min(
+        100000,
+        Math.round(
+          booking.cafePlatformFee ??
+            5 *
+              Math.max(1, Math.min(20, Math.round(booking.quantity || seats.length))) *
+              Math.max(1, Math.min(24, Math.round(booking.durationHours || 1)))
+        )
+      )
+    ),
     cafePayoutAmount: Math.max(0, Math.round(booking.cafePayoutAmount || 0)),
     totalAmount: Math.max(5, Math.round(booking.totalAmount || 5)),
     amountPaidNow: Math.max(5, Math.round(booking.amountPaidNow || 5)),
@@ -1204,6 +1231,7 @@ export async function upsertWeeklySettlement(params: {
   cafeName: string;
   weekKey: string;
   ordersCount: number;
+  feeAmount: number;
   utr: string;
   status?: 'submitted' | 'verified';
 }): Promise<void> {
@@ -1217,7 +1245,10 @@ export async function upsertWeeklySettlement(params: {
   const settlementId = `${safeCafeId}__${safeWeekKey}`;
   const ref = doc(db, 'weeklySettlements', settlementId);
   const safeOrdersCount = Math.max(1, Math.min(10000, Math.round(params.ordersCount)));
-  const safeFeeAmount = safeOrdersCount * 5;
+  const safeFeeAmount = Math.max(
+    safeOrdersCount * 5,
+    Math.min(1000000, Math.round(Number(params.feeAmount) || safeOrdersCount * 5))
+  );
   const safeUtr = clampString(params.utr, 64) || 'CONFIRMED';
   const nextStatus = params.status === 'verified' ? 'verified' : 'submitted';
 

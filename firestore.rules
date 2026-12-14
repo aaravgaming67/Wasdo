@@ -204,10 +204,10 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'passCode', 'cafeId', 'cafeOwnerId', 'cafeName', 'cafeLocation',
           'gamerId', 'gamerName', 'gamerPhone', 'stationType', 'stationLabel',
-          'seatAssigned', 'selectedSeats', 'quantity', 'hourlyRate', 'date',
+          'seatAssigned', 'selectedSeats', 'quantity', 'customerCount', 'hourlyRate', 'date',
           'timeSlot', 'durationHours', 'stationSubtotal', 'snacks', 'snacksSubtotal',
           'loyaltyRewardSnackId', 'loyaltyRewardSnackName', 'loyaltyDiscountAmount',
-          'platformFee', 'cafePayoutAmount', 'totalAmount', 'amountPaidNow',
+          'platformFee', 'cafePlatformFee', 'cafePayoutAmount', 'totalAmount', 'amountPaidNow',
           'balanceDueAtCafe', 'cafeBalanceSettled', 'paymentId', 'platformFeeUtr',
           'cafePaymentUtr', 'paymentStatus', 'paymentMode', 'paymentMethod', 'paymentDetail',
           'bookingStatus', 'snackStatus', 'createdAt', 'updatedAt'
@@ -227,6 +227,7 @@ service cloud.firestore {
         data.selectedSeats is list && data.selectedSeats.size() >= 1 && data.selectedSeats.size() <= 20 &&
         data.selectedSeats[0] is string &&
         data.quantity is number && data.quantity >= 1 && data.quantity <= 20 &&
+        (!('customerCount' in data) || (data.customerCount is number && data.customerCount >= 1 && data.customerCount <= 100)) &&
         data.hourlyRate is number && data.hourlyRate >= 1 && data.hourlyRate <= 50000 &&
         data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
         data.timeSlot is string && data.timeSlot.size() >= 3 && data.timeSlot.size() <= 32 &&
@@ -239,6 +240,7 @@ service cloud.firestore {
         (!('loyaltyRewardSnackName' in data) || (data.loyaltyRewardSnackName is string && data.loyaltyRewardSnackName.size() <= 120)) &&
         (!('loyaltyDiscountAmount' in data) || (data.loyaltyDiscountAmount is number && data.loyaltyDiscountAmount >= 0 && data.loyaltyDiscountAmount <= 50000)) &&
         data.platformFee is number && data.platformFee == 5 &&
+        (!('cafePlatformFee' in data) || (data.cafePlatformFee is number && data.cafePlatformFee >= 0 && data.cafePlatformFee <= 100000)) &&
         data.cafePayoutAmount is number && data.cafePayoutAmount >= 0 && data.cafePayoutAmount <= 1000000 &&
         data.totalAmount is number && data.totalAmount >= 5 && data.totalAmount <= 1000005 &&
         data.amountPaidNow is number && data.amountPaidNow >= 5 && data.amountPaidNow <= 1000005 &&
@@ -310,7 +312,7 @@ service cloud.firestore {
         data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 120 &&
         data.weekKey is string && data.weekKey.size() == 10 && data.weekKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
         data.ordersCount is number && data.ordersCount >= 1 && data.ordersCount <= 10000 &&
-        data.feeAmount is number && data.feeAmount == data.ordersCount * 5 &&
+        data.feeAmount is number && data.feeAmount >= data.ordersCount * 5 && data.feeAmount <= 1000000 &&
         data.utr is string && data.utr.size() >= 1 && data.utr.size() <= 64 &&
         data.status in ['submitted', 'verified'] &&
         data.createdAt is timestamp &&
@@ -618,7 +620,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Collection: /weeklySettlements/{settlementId} (Cafe -> Wasdo ₹5/sale)
+    // Collection: /weeklySettlements/{settlementId} (Cafe -> Wasdo ₹5/rig/hr + ₹5)
     // =========================================================================
     match /weeklySettlements/{settlementId} {
       allow get: if isSignedIn() &&

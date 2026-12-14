@@ -344,7 +344,7 @@ export function UpiCheckoutModal({
               <div>
                 <p className="text-xs text-[#6B7280]">Total Payable</p>
                 <p className="text-xs text-[#374151] mt-0.5 tabular-nums">
-                  ₹{draft.cafePayoutAmount} stations/snacks + ₹{draft.platformFee} Wasdo fee
+                  ₹{draft.cafePayoutAmount} stations/snacks + ₹{draft.platformFee} Wasdo convenience fee
                 </p>
               </div>
               <div

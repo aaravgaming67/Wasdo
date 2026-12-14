@@ -1,4 +1,9 @@
+/** ₹5 convenience fee charged to gamers per booking */
 export const WASDO_BOOKING_FEE_INR = 5;
+/** ₹5 platform fee charged to cafes per rig/station per hour per booking (after 15-day free trial) */
+export const WASDO_CAFE_HOURLY_FEE_INR = 5;
+/** New cafes get 15 days free of the ₹5/rig/hr cafe fee upon signup */
+export const WASDO_CAFE_FREE_TRIAL_DAYS = 15;
 export const WASDO_UPI_NUMBER = '8248014569';
 export const WASDO_UPI_ID = '8248014569@ptyes';
 export const WASDO_ADMIN_EMAIL = 'aarav.kudva67@gmail.com';
