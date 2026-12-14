@@ -122,8 +122,8 @@ export function MyPassesView({
             No station passes yet
           </h2>
           <p className="mt-1.5 text-sm text-[#6B7280] max-w-sm mx-auto">
-            Browse verified gaming cafes on Wasdo, pick your PC or console slot,
-            and your pass will appear right here.
+            Browse verified gaming cafes on Wasdo, pick your PC, console, racing
+            sim, or VR slot, and your pass will appear right here.
           </p>
           <button
             type="button"

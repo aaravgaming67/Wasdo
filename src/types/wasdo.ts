@@ -32,6 +32,24 @@ export interface ConsoleOption {
   count: number;
 }
 
+export interface RacingSimOption {
+  id: string;
+  name: string;
+  wheelbaseSpec: string;
+  motionAndDisplay: string;
+  pricePerHour: number;
+  count: number;
+}
+
+export interface VrRigOption {
+  id: string;
+  name: string;
+  headsetSpec: string;
+  playSpace: string;
+  pricePerHour: number;
+  count: number;
+}
+
 export type SnackCategory = 'Drink' | 'Snack' | 'Meal';
 
 export interface SnackItem {
@@ -60,10 +78,15 @@ export interface Cafe {
   address: string;
   openHours: string;
   description?: string;
+  hasPcs?: boolean;
   hourlyPcPrice: number;
   pcSpecs: PCSpecs;
   hasConsoles: boolean;
   consoles: ConsoleOption[];
+  hasRacingSims?: boolean;
+  racingSims?: RacingSimOption[];
+  hasVrRigs?: boolean;
+  vrRigs?: VrRigOption[];
   snacks: SnackItem[];
   payoutDetails: CafePayoutDetails;
   imageUrl?: string;
@@ -111,7 +134,7 @@ export interface Booking {
   gamerId?: string;
   gamerName: string;
   gamerPhone: string;
-  stationType: 'pc' | 'console' | 'mixed';
+  stationType: 'pc' | 'console' | 'racing_sim' | 'vr' | 'mixed';
   stationLabel: string;
   seatAssigned: string;
   selectedSeats?: string[];

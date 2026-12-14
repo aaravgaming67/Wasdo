@@ -5,7 +5,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Gamepad2,
+  Gauge,
   Gift,
+  Glasses,
   Minus,
   Monitor,
   Plus,
@@ -25,11 +27,16 @@ import { CafeImage } from './CafeImage';
 import { WASDO_BOOKING_FEE_INR } from '../lib/payments';
 import { computeCafeRatingSummary } from '../lib/weeks';
 import { getCafeLoyaltySummary, LOYALTY_VISITS_PER_REWARD } from '../lib/loyalty';
+import {
+  buildCafeFloorPlan,
+  getCafeStartingRate,
+  type FloorStation,
+} from '../lib/stations';
 import { LoyaltyCard } from './LoyaltyCard';
 
 export interface PendingBookingDraft {
   cafe: Cafe;
-  stationType: 'pc' | 'console' | 'mixed';
+  stationType: 'pc' | 'console' | 'racing_sim' | 'vr' | 'mixed';
   stationLabel: string;
   selectedSeats: string[];
   hourlyRate: number;
@@ -50,17 +57,6 @@ export interface PendingBookingDraft {
   totalAmount: number;
   suggestedSquadSize?: number;
   initialPayOption?: 'pay_at_cafe' | 'direct_upi';
-}
-
-interface FloorStation {
-  code: string;
-  type: 'pc' | 'console';
-  label: string;
-  pricePerHour: number;
-  basePricePerHour: number;
-  extraPlayerPricePerHour: number;
-  maxPlayersPerConsole: number;
-  consoleId?: string;
 }
 
 interface CafeDetailBookingProps {
@@ -114,16 +110,6 @@ function getUpcomingDays(count = 7) {
   return days;
 }
 
-function getConsolePrefix(name: string): string {
-  const lower = name.toLowerCase();
-  if (lower.includes('ps5') || lower.includes('playstation 5')) return 'PS5';
-  if (lower.includes('ps4') || lower.includes('playstation 4')) return 'PS4';
-  if (lower.includes('xbox')) return 'XBX';
-  if (lower.includes('switch') || lower.includes('nintendo')) return 'NSW';
-  const letters = name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  return letters.slice(0, 3) || 'CON';
-}
-
 export function CafeDetailBooking({
   cafe,
   bookings,
@@ -136,7 +122,6 @@ export function CafeDetailBooking({
   onSubmitReview,
 }: CafeDetailBookingProps) {
   const upcomingDays = useMemo(() => getUpcomingDays(7), []);
-  const hasConsoles = cafe.hasConsoles && cafe.consoles.length > 0;
   const canPayOnline = true;
 
   const [step, setStep] = useState<'seats' | 'snacks'>('seats');
@@ -234,59 +219,25 @@ export function CafeDetailBooking({
     }
   };
 
-  // Build full PC Zone stations matching registered pcCount (up to 500)
-  const pcStations: FloorStation[] = useMemo(() => {
-    const count = Math.max(1, Math.min(500, cafe.pcSpecs.pcCount));
-    return Array.from({ length: count }, (_, idx) => ({
-      code: `PC-${String(idx + 1).padStart(2, '0')}`,
-      type: 'pc' as const,
-      label: `Gaming PC (${cafe.pcSpecs.gpu} · ${cafe.pcSpecs.monitorHz}Hz)`,
-      pricePerHour: cafe.hourlyPcPrice,
-      basePricePerHour: cafe.hourlyPcPrice,
-      extraPlayerPricePerHour: 0,
-      maxPlayersPerConsole: 1,
-    }));
-  }, [cafe]);
+  const {
+    hasPcs,
+    hasConsoles,
+    hasRacingSims,
+    hasVrRigs,
+    pcStations,
+    consoleGroups,
+    racingSimStations,
+    vrRigStations,
+    allStations,
+  } = useMemo(() => buildCafeFloorPlan(cafe), [cafe]);
 
-  // Build full Console Stations grouped by console type (up to 50 per console type)
-  const consoleGroups = useMemo(() => {
-    if (!hasConsoles) return [];
-    const usedPrefixes = new Map<string, number>();
-
-    return cafe.consoles.map((con) => {
-      const basePrefix = getConsolePrefix(con.name);
-      const seenCount = usedPrefixes.get(basePrefix) || 0;
-      usedPrefixes.set(basePrefix, seenCount + 1);
-      const prefix = seenCount > 0 ? `${basePrefix}${seenCount + 1}` : basePrefix;
-      const extraRate = Math.max(0, Math.round(con.extraPlayerPricePerHour ?? 0));
-      const maxPlayers = Math.max(1, Math.min(8, Math.round(con.maxPlayersPerConsole ?? 4)));
-
-      const pods: FloorStation[] = Array.from(
-        { length: Math.max(1, Math.min(50, con.count)) },
-        (_, idx) => ({
-          code: `${prefix}-${String(idx + 1).padStart(2, '0')}`,
-          type: 'console' as const,
-          label: con.name,
-          pricePerHour: con.pricePerHour,
-          basePricePerHour: con.pricePerHour,
-          extraPlayerPricePerHour: extraRate,
-          maxPlayersPerConsole: maxPlayers,
-          consoleId: con.id,
-        })
-      );
-
-      return { console: con, pods };
-    });
-  }, [cafe.consoles, hasConsoles]);
+  const startingRate = useMemo(() => getCafeStartingRate(cafe), [cafe]);
 
   const stationLookup = useMemo(() => {
     const map = new Map<string, FloorStation>();
-    for (const s of pcStations) map.set(s.code, s);
-    for (const group of consoleGroups) {
-      for (const pod of group.pods) map.set(pod.code, pod);
-    }
+    for (const s of allStations) map.set(s.code, s);
     return map;
-  }, [pcStations, consoleGroups]);
+  }, [allStations]);
 
   // Only seats with real active bookings or cloud seatLocks for this cafe, date, and slot are marked occupied
   const occupiedSeats = useMemo(() => {
@@ -504,11 +455,14 @@ export function CafeDetailBooking({
   };
 
   const buildStationSummaryLabel = (): {
-    stationType: 'pc' | 'console' | 'mixed';
+    stationType: 'pc' | 'console' | 'racing_sim' | 'vr' | 'mixed';
     stationLabel: string;
   } => {
-    const hasPc = selectedStations.some((s) => s.type === 'pc');
-    const hasCon = selectedStations.some((s) => s.type === 'console');
+    const hasSelectedPc = selectedStations.some((s) => s.type === 'pc');
+    const hasSelectedCon = selectedStations.some((s) => s.type === 'console');
+    const hasSelectedSim = selectedStations.some((s) => s.type === 'racing_sim');
+    const hasSelectedVr = selectedStations.some((s) => s.type === 'vr');
+
     const pcLabels = Array.from(
       new Set(selectedStations.filter((s) => s.type === 'pc').map((s) => s.label))
     );
@@ -538,16 +492,44 @@ export function CafeDetailBooking({
       }
     }
 
-    const combined = [...pcLabels, ...consoleLabels].join(' + ').slice(0, 120);
+    const simSts = selectedStations.filter((s) => s.type === 'racing_sim');
+    const simLabels =
+      simSts.length === 1
+        ? [`Racing Sim · ${simSts[0].label}`]
+        : simSts.length > 1
+          ? [`${simSts.length}× Racing Sim (${Array.from(new Set(simSts.map((s) => s.label))).join(', ')})`]
+          : [];
 
-    if (hasPc && hasCon) {
+    const vrSts = selectedStations.filter((s) => s.type === 'vr');
+    const vrLabels =
+      vrSts.length === 1
+        ? [`VR Rig · ${vrSts[0].label}`]
+        : vrSts.length > 1
+          ? [`${vrSts.length}× VR Rig (${Array.from(new Set(vrSts.map((v) => v.label))).join(', ')})`]
+          : [];
+
+    const combined = [...pcLabels, ...consoleLabels, ...simLabels, ...vrLabels]
+      .join(' + ')
+      .slice(0, 120);
+
+    const activeTypes = [
+      hasSelectedPc,
+      hasSelectedCon,
+      hasSelectedSim,
+      hasSelectedVr,
+    ].filter(Boolean).length;
+
+    if (activeTypes > 1) {
       return {
         stationType: 'mixed',
         stationLabel: combined,
       };
     }
+    if (hasSelectedCon) return { stationType: 'console', stationLabel: combined };
+    if (hasSelectedSim) return { stationType: 'racing_sim', stationLabel: combined };
+    if (hasSelectedVr) return { stationType: 'vr', stationLabel: combined };
     return {
-      stationType: hasCon ? 'console' : 'pc',
+      stationType: 'pc',
       stationLabel: combined,
     };
   };
@@ -797,41 +779,54 @@ export function CafeDetailBooking({
             </div>
 
             {/* Hardware Specs Card */}
-            <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl">
+            <div className="p-4 sm:p-5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-2xl space-y-3">
               <div className="flex items-baseline justify-between pb-3 border-b border-[#E5E7EB]">
                 <h2 className="text-sm font-semibold text-[#111827]">
-                  PC Rig Specifications
+                  Station Hardware Specifications
                 </h2>
                 <span className="font-mono text-sm font-semibold text-[#111827] tabular-nums">
-                  ₹{cafe.hourlyPcPrice}/hr
+                  {startingRate.isStartingRate ? 'from ' : ''}₹{startingRate.rate}/hr
                 </span>
               </div>
-              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs sm:text-sm">
-                <div>
-                  <dt className="text-[#6B7280] text-xs">GPU</dt>
-                  <dd className="font-medium text-[#111827]">{cafe.pcSpecs.gpu}</dd>
+
+              {hasPcs && (
+                <div className="space-y-2.5">
+                  <div className="flex items-baseline justify-between text-xs">
+                    <span className="font-semibold text-[#111827]">
+                      PC Zone ({cafe.pcSpecs.pcCount} {cafe.pcSpecs.pcCount === 1 ? 'PC' : 'PCs'})
+                    </span>
+                    <span className="font-mono font-semibold text-[#111827] tabular-nums">
+                      ₹{cafe.hourlyPcPrice}/hr
+                    </span>
+                  </div>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs sm:text-sm">
+                    <div>
+                      <dt className="text-[#6B7280] text-xs">GPU</dt>
+                      <dd className="font-medium text-[#111827]">{cafe.pcSpecs.gpu}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#6B7280] text-xs">CPU</dt>
+                      <dd className="font-medium text-[#111827]">{cafe.pcSpecs.cpu}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#6B7280] text-xs">RAM</dt>
+                      <dd className="font-medium text-[#111827]">{cafe.pcSpecs.ram}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#6B7280] text-xs">Display</dt>
+                      <dd className="font-mono font-medium text-[#111827] tabular-nums">
+                        {cafe.pcSpecs.monitorHz}Hz
+                        {cafe.pcSpecs.monitorDetails
+                          ? ` · ${cafe.pcSpecs.monitorDetails}`
+                          : ''}
+                      </dd>
+                    </div>
+                  </dl>
                 </div>
-                <div>
-                  <dt className="text-[#6B7280] text-xs">CPU</dt>
-                  <dd className="font-medium text-[#111827]">{cafe.pcSpecs.cpu}</dd>
-                </div>
-                <div>
-                  <dt className="text-[#6B7280] text-xs">RAM</dt>
-                  <dd className="font-medium text-[#111827]">{cafe.pcSpecs.ram}</dd>
-                </div>
-                <div>
-                  <dt className="text-[#6B7280] text-xs">Display</dt>
-                  <dd className="font-mono font-medium text-[#111827] tabular-nums">
-                    {cafe.pcSpecs.monitorHz}Hz
-                    {cafe.pcSpecs.monitorDetails
-                      ? ` · ${cafe.pcSpecs.monitorDetails}`
-                      : ''}
-                  </dd>
-                </div>
-              </dl>
+              )}
 
               {hasConsoles && cafe.consoles.length > 0 && (
-                <div className="mt-3 pt-3 border-t border-[#E5E7EB] space-y-1.5">
+                <div className={`${hasPcs ? 'pt-3 border-t border-[#E5E7EB]' : ''} space-y-1.5`}>
                   <p className="text-xs font-semibold text-[#111827]">
                     Console Stations &amp; Extra Controller Rates
                   </p>
@@ -854,6 +849,76 @@ export function CafeDetailBooking({
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {hasRacingSims && cafe.racingSims && cafe.racingSims.length > 0 && (
+                <div
+                  className={`${
+                    hasPcs || hasConsoles ? 'pt-3 border-t border-[#E5E7EB]' : ''
+                  } space-y-1.5`}
+                >
+                  <p className="text-xs font-semibold text-[#111827]">
+                    Racing Simulators ({racingSimStations.length}{' '}
+                    {racingSimStations.length === 1 ? 'Bay' : 'Bays'})
+                  </p>
+                  <div className="space-y-1.5">
+                    {cafe.racingSims.map((sim) => (
+                      <div
+                        key={sim.id}
+                        className="flex flex-wrap items-baseline justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-medium text-[#111827]">
+                            {sim.name}
+                            {sim.count > 1 ? ` (${sim.count} bays)` : ''}
+                          </span>
+                          <p className="text-[11px] text-[#6B7280]">
+                            {sim.wheelbaseSpec} · {sim.motionAndDisplay}
+                          </p>
+                        </div>
+                        <span className="font-mono font-semibold text-[#111827] tabular-nums shrink-0">
+                          ₹{sim.pricePerHour}/hr
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {hasVrRigs && cafe.vrRigs && cafe.vrRigs.length > 0 && (
+                <div
+                  className={`${
+                    hasPcs || hasConsoles || hasRacingSims
+                      ? 'pt-3 border-t border-[#E5E7EB]'
+                      : ''
+                  } space-y-1.5`}
+                >
+                  <p className="text-xs font-semibold text-[#111827]">
+                    VR Rigs ({vrRigStations.length}{' '}
+                    {vrRigStations.length === 1 ? 'Rig' : 'Rigs'})
+                  </p>
+                  <div className="space-y-1.5">
+                    {cafe.vrRigs.map((vr) => (
+                      <div
+                        key={vr.id}
+                        className="flex flex-wrap items-baseline justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-medium text-[#111827]">
+                            {vr.name}
+                            {vr.count > 1 ? ` (${vr.count} rigs)` : ''}
+                          </span>
+                          <p className="text-[11px] text-[#6B7280]">
+                            {vr.headsetSpec} · {vr.playSpace}
+                          </p>
+                        </div>
+                        <span className="font-mono font-semibold text-[#111827] tabular-nums shrink-0">
+                          ₹{vr.pricePerHour}/hr
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1042,65 +1107,67 @@ export function CafeDetailBooking({
               </div>
 
               {/* PC ZONE */}
-              <div className="space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pb-2.5 border-b border-[#E5E7EB]">
-                  <div className="flex items-baseline gap-2">
-                    <h3 className="text-sm font-semibold text-[#111827]">
-                      PC Zone ({pcStations.length} {pcStations.length === 1 ? 'PC' : 'PCs'})
-                    </h3>
-                    <span className="text-xs text-[#6B7280]">
-                      {cafe.pcSpecs.gpu} · {cafe.pcSpecs.monitorHz}Hz
+              {hasPcs && pcStations.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pb-2.5 border-b border-[#E5E7EB]">
+                    <div className="flex items-baseline gap-2">
+                      <h3 className="text-sm font-semibold text-[#111827]">
+                        PC Zone ({pcStations.length} {pcStations.length === 1 ? 'PC' : 'PCs'})
+                      </h3>
+                      <span className="text-xs text-[#6B7280]">
+                        {cafe.pcSpecs.gpu} · {cafe.pcSpecs.monitorHz}Hz
+                      </span>
+                    </div>
+                    <span className="font-mono text-xs font-semibold text-[#111827] tabular-nums">
+                      ₹{cafe.hourlyPcPrice}/hr per PC
                     </span>
                   </div>
-                  <span className="font-mono text-xs font-semibold text-[#111827] tabular-nums">
-                    ₹{cafe.hourlyPcPrice}/hr per PC
-                  </span>
-                </div>
 
-                <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2.5">
-                  {pcStations.map((station) => {
-                    const isBooked = occupiedSeats.has(station.code);
-                    const isSelected = selectedSeatCodes.includes(station.code);
+                  <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2.5">
+                    {pcStations.map((station) => {
+                      const isBooked = occupiedSeats.has(station.code);
+                      const isSelected = selectedSeatCodes.includes(station.code);
 
-                    return (
-                      <button
-                        key={station.code}
-                        type="button"
-                        disabled={isBooked}
-                        onClick={() => toggleSeat(station.code)}
-                        aria-pressed={isSelected}
-                        aria-label={`${station.code} ${
-                          isBooked
-                            ? 'Booked'
-                            : isSelected
-                              ? 'Selected'
-                              : `Available ₹${station.pricePerHour} per hour`
-                        }`}
-                        className={`min-h-[58px] p-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all ${
-                          isBooked
-                            ? 'bg-[#E5E7EB] border-[#D1D5DB] text-[#9CA3AF] cursor-not-allowed'
-                            : isSelected
-                              ? 'bg-[#111827] border-[#111827] text-white cursor-pointer active:scale-[0.97]'
-                              : 'bg-white border-[#111827] text-[#111827] hover:bg-[#F3F4F6] cursor-pointer active:scale-[0.97]'
-                        }`}
-                      >
-                        <Monitor className="w-4 h-4" strokeWidth={1.75} />
-                        <span
-                          className={`font-mono text-[11px] font-semibold tabular-nums leading-none ${
-                            isBooked ? 'line-through' : ''
+                      return (
+                        <button
+                          key={station.code}
+                          type="button"
+                          disabled={isBooked}
+                          onClick={() => toggleSeat(station.code)}
+                          aria-pressed={isSelected}
+                          aria-label={`${station.code} ${
+                            isBooked
+                              ? 'Booked'
+                              : isSelected
+                                ? 'Selected'
+                                : `Available ₹${station.pricePerHour} per hour`
+                          }`}
+                          className={`min-h-[58px] p-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all ${
+                            isBooked
+                              ? 'bg-[#E5E7EB] border-[#D1D5DB] text-[#9CA3AF] cursor-not-allowed'
+                              : isSelected
+                                ? 'bg-[#111827] border-[#111827] text-white cursor-pointer active:scale-[0.97]'
+                                : 'bg-white border-[#111827] text-[#111827] hover:bg-[#F3F4F6] cursor-pointer active:scale-[0.97]'
                           }`}
                         >
-                          {station.code}
-                        </span>
-                      </button>
-                    );
-                  })}
+                          <Monitor className="w-4 h-4" strokeWidth={1.75} />
+                          <span
+                            className={`font-mono text-[11px] font-semibold tabular-nums leading-none ${
+                              isBooked ? 'line-through' : ''
+                            }`}
+                          >
+                            {station.code}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* CONSOLE STATIONS — Strictly only rendered if cafe has consoles */}
               {hasConsoles && consoleGroups.length > 0 && (
-                <div className="space-y-4 pt-2 border-t border-[#E5E7EB]">
+                <div className={`space-y-4 ${hasPcs ? 'pt-4 border-t border-[#E5E7EB]' : ''}`}>
                   <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
                     <h3 className="text-sm font-semibold text-[#111827]">
                       Console Stations ({consoleGroups.reduce((sum, g) => sum + g.pods.length, 0)} Total)
@@ -1317,6 +1384,182 @@ export function CafeDetailBooking({
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* RACING SIMULATORS — Each bay is independently named, spec'd, and priced */}
+              {hasRacingSims && racingSimStations.length > 0 && (
+                <div
+                  className={`space-y-3.5 ${
+                    hasPcs || hasConsoles ? 'pt-4 border-t border-[#E5E7EB]' : ''
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                    <h3 className="text-sm font-semibold text-[#111827]">
+                      Racing Simulators ({racingSimStations.length}{' '}
+                      {racingSimStations.length === 1 ? 'Bay' : 'Bays'})
+                    </h3>
+                    <p className="text-xs text-[#6B7280]">
+                      Each sim bay has independent wheelbase, display specs, and hourly rate
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {racingSimStations.map((sim) => {
+                      const isBooked = occupiedSeats.has(sim.code);
+                      const isSelected = selectedSeatCodes.includes(sim.code);
+
+                      return (
+                        <button
+                          key={sim.code}
+                          type="button"
+                          disabled={isBooked}
+                          onClick={() => toggleSeat(sim.code)}
+                          aria-pressed={isSelected}
+                          aria-label={`${sim.code} ${sim.label} ${
+                            isBooked
+                              ? 'Booked'
+                              : isSelected
+                                ? `Selected ₹${sim.pricePerHour} per hour`
+                                : `Available ₹${sim.pricePerHour} per hour`
+                          }`}
+                          className={`min-h-[84px] p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 ${
+                            isBooked
+                              ? 'bg-[#E5E7EB] border-[#D1D5DB] text-[#9CA3AF] cursor-not-allowed'
+                              : isSelected
+                                ? 'bg-[#111827] border-[#111827] text-white cursor-pointer active:scale-[0.98]'
+                                : 'bg-white border-[#111827] text-[#111827] hover:bg-[#F3F4F6] cursor-pointer active:scale-[0.98]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 w-full">
+                            <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums">
+                              <Gauge className="w-4 h-4" strokeWidth={1.75} />
+                              <span className={isBooked ? 'line-through' : ''}>
+                                {sim.code}
+                              </span>
+                            </span>
+                            <span
+                              className={`font-mono text-xs font-semibold tabular-nums ${
+                                isBooked
+                                  ? 'text-[#9CA3AF]'
+                                  : isSelected
+                                    ? 'text-white'
+                                    : 'text-[#111827]'
+                              }`}
+                            >
+                              {isBooked ? 'Booked' : `₹${sim.pricePerHour}/hr`}
+                            </span>
+                          </div>
+                          <div className="min-w-0 w-full">
+                            <p className="text-xs sm:text-sm font-semibold truncate">
+                              {sim.label}
+                            </p>
+                            <p
+                              className={`text-[11px] truncate mt-0.5 ${
+                                isBooked
+                                  ? 'text-[#9CA3AF]'
+                                  : isSelected
+                                    ? 'text-[#D1D5DB]'
+                                    : 'text-[#6B7280]'
+                              }`}
+                            >
+                              {sim.specPrimary}
+                              {sim.specSecondary ? ` · ${sim.specSecondary}` : ''}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* VR RIGS — Each rig is independently named, spec'd, and priced */}
+              {hasVrRigs && vrRigStations.length > 0 && (
+                <div
+                  className={`space-y-3.5 ${
+                    hasPcs || hasConsoles || hasRacingSims
+                      ? 'pt-4 border-t border-[#E5E7EB]'
+                      : ''
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                    <h3 className="text-sm font-semibold text-[#111827]">
+                      VR Rigs ({vrRigStations.length}{' '}
+                      {vrRigStations.length === 1 ? 'Rig' : 'Rigs'})
+                    </h3>
+                    <p className="text-xs text-[#6B7280]">
+                      Each VR rig has independent headset, play-space spec, and hourly rate
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {vrRigStations.map((vr) => {
+                      const isBooked = occupiedSeats.has(vr.code);
+                      const isSelected = selectedSeatCodes.includes(vr.code);
+
+                      return (
+                        <button
+                          key={vr.code}
+                          type="button"
+                          disabled={isBooked}
+                          onClick={() => toggleSeat(vr.code)}
+                          aria-pressed={isSelected}
+                          aria-label={`${vr.code} ${vr.label} ${
+                            isBooked
+                              ? 'Booked'
+                              : isSelected
+                                ? `Selected ₹${vr.pricePerHour} per hour`
+                                : `Available ₹${vr.pricePerHour} per hour`
+                          }`}
+                          className={`min-h-[84px] p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 ${
+                            isBooked
+                              ? 'bg-[#E5E7EB] border-[#D1D5DB] text-[#9CA3AF] cursor-not-allowed'
+                              : isSelected
+                                ? 'bg-[#111827] border-[#111827] text-white cursor-pointer active:scale-[0.98]'
+                                : 'bg-white border-[#111827] text-[#111827] hover:bg-[#F3F4F6] cursor-pointer active:scale-[0.98]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 w-full">
+                            <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums">
+                              <Glasses className="w-4 h-4" strokeWidth={1.75} />
+                              <span className={isBooked ? 'line-through' : ''}>
+                                {vr.code}
+                              </span>
+                            </span>
+                            <span
+                              className={`font-mono text-xs font-semibold tabular-nums ${
+                                isBooked
+                                  ? 'text-[#9CA3AF]'
+                                  : isSelected
+                                    ? 'text-white'
+                                    : 'text-[#111827]'
+                              }`}
+                            >
+                              {isBooked ? 'Booked' : `₹${vr.pricePerHour}/hr`}
+                            </span>
+                          </div>
+                          <div className="min-w-0 w-full">
+                            <p className="text-xs sm:text-sm font-semibold truncate">
+                              {vr.label}
+                            </p>
+                            <p
+                              className={`text-[11px] truncate mt-0.5 ${
+                                isBooked
+                                  ? 'text-[#9CA3AF]'
+                                  : isSelected
+                                    ? 'text-[#D1D5DB]'
+                                    : 'text-[#6B7280]'
+                              }`}
+                            >
+                              {vr.specPrimary}
+                              {vr.specSecondary ? ` · ${vr.specSecondary}` : ''}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -1739,12 +1982,20 @@ export function CafeDetailBooking({
                             <span className="font-mono font-semibold">{st.code}</span> ·{' '}
                             {st.type === 'pc'
                               ? 'Gaming PC'
-                              : `${st.label} (${players} ${players === 1 ? 'player' : 'players'})`}
+                              : st.type === 'console'
+                                ? `${st.label} (${players} ${players === 1 ? 'player' : 'players'})`
+                                : st.label}
                           </span>
                           <span className="font-mono text-[#111827] tabular-nums shrink-0">
                             ₹{effectiveHourly * durationHours}
                           </span>
                         </div>
+                        {(st.type === 'racing_sim' || st.type === 'vr') && st.specPrimary && (
+                          <p className="text-[11px] text-[#6B7280] truncate">
+                            {st.specPrimary}
+                            {st.specSecondary ? ` · ${st.specSecondary}` : ''} · ₹{effectiveHourly}/hr
+                          </p>
+                        )}
                         {st.type === 'console' && players > 1 && (
                           <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
                             Base ₹{st.basePricePerHour}/hr + {players - 1} extra × ₹

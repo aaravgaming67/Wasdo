@@ -297,6 +297,7 @@ function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
   const payoutRaw = (raw.payoutDetails || {}) as Record<string, unknown>;
   const cafeName = typeof raw.name === 'string' ? raw.name : 'Gaming Cafe';
   const rawUpi = typeof payoutRaw.upiId === 'string' ? payoutRaw.upiId.trim() : '';
+  const hasPcs = raw.hasPcs !== false;
 
   return {
     id: typeof raw.id === 'string' ? raw.id : docId,
@@ -306,6 +307,7 @@ function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
     address: typeof raw.address === 'string' ? raw.address : '',
     openHours: typeof raw.openHours === 'string' ? raw.openHours : '',
     description: typeof raw.description === 'string' ? raw.description : undefined,
+    hasPcs,
     hourlyPcPrice: Number(raw.hourlyPcPrice) || 100,
     pcSpecs: {
       gpu: typeof pcSpecsRaw.gpu === 'string' ? pcSpecsRaw.gpu : '',
@@ -316,7 +318,7 @@ function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
         typeof pcSpecsRaw.monitorDetails === 'string'
           ? pcSpecsRaw.monitorDetails
           : undefined,
-      pcCount: Number(pcSpecsRaw.pcCount) || 1,
+      pcCount: hasPcs ? Math.max(1, Number(pcSpecsRaw.pcCount) || 1) : 0,
     },
     hasConsoles: Boolean(raw.hasConsoles),
     consoles: Array.isArray(raw.consoles)
@@ -333,6 +335,34 @@ function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
             Math.min(8, Math.round(Number(c.maxPlayersPerConsole) || 4))
           ),
           count: Math.max(1, Math.round(Number(c.count) || 1)),
+        }))
+      : [],
+    hasRacingSims: Boolean(raw.hasRacingSims),
+    racingSims: Array.isArray(raw.racingSims)
+      ? (raw.racingSims as Record<string, unknown>[]).map((s, idx) => ({
+          id: typeof s.id === 'string' && s.id ? s.id : `sim-${idx}`,
+          name: typeof s.name === 'string' ? s.name : 'Racing Sim',
+          wheelbaseSpec:
+            typeof s.wheelbaseSpec === 'string' ? s.wheelbaseSpec : 'Direct Drive Wheel',
+          motionAndDisplay:
+            typeof s.motionAndDisplay === 'string'
+              ? s.motionAndDisplay
+              : 'Cockpit + Ultrawide Display',
+          pricePerHour: Math.max(1, Math.round(Number(s.pricePerHour) || 250)),
+          count: Math.max(1, Math.round(Number(s.count) || 1)),
+        }))
+      : [],
+    hasVrRigs: Boolean(raw.hasVrRigs),
+    vrRigs: Array.isArray(raw.vrRigs)
+      ? (raw.vrRigs as Record<string, unknown>[]).map((v, idx) => ({
+          id: typeof v.id === 'string' && v.id ? v.id : `vr-${idx}`,
+          name: typeof v.name === 'string' ? v.name : 'VR Rig',
+          headsetSpec:
+            typeof v.headsetSpec === 'string' ? v.headsetSpec : 'Standalone / PCVR Headset',
+          playSpace:
+            typeof v.playSpace === 'string' ? v.playSpace : 'Roomscale Tracked Bay',
+          pricePerHour: Math.max(1, Math.round(Number(v.pricePerHour) || 300)),
+          count: Math.max(1, Math.round(Number(v.count) || 1)),
         }))
       : [],
     snacks: Array.isArray(raw.snacks) ? (raw.snacks as Cafe['snacks']) : [],
@@ -363,15 +393,18 @@ function mapDocToCafe(docId: string, raw: Record<string, unknown>): Cafe {
 }
 
 function sanitizeCafeMutableFields(cafe: Cafe): Record<string, unknown> {
+  const hasPcs = cafe.hasPcs !== false;
   const pcSpecs = stripUndefinedFields({
-    gpu: clampString(cafe.pcSpecs.gpu, 120) || 'Gaming GPU',
-    cpu: clampString(cafe.pcSpecs.cpu, 120) || 'Gaming CPU',
-    ram: clampString(cafe.pcSpecs.ram, 60) || '16GB',
+    gpu: clampString(cafe.pcSpecs.gpu, 120) || (hasPcs ? 'Gaming GPU' : 'N/A (No PC Zone)'),
+    cpu: clampString(cafe.pcSpecs.cpu, 120) || (hasPcs ? 'Gaming CPU' : 'N/A (No PC Zone)'),
+    ram: clampString(cafe.pcSpecs.ram, 60) || (hasPcs ? '16GB' : 'N/A'),
     monitorHz: Math.max(60, Math.min(1000, Math.round(Number(cafe.pcSpecs.monitorHz) || 144))),
     monitorDetails: cafe.pcSpecs.monitorDetails
       ? clampString(cafe.pcSpecs.monitorDetails, 120)
       : undefined,
-    pcCount: Math.max(1, Math.min(500, Math.round(Number(cafe.pcSpecs.pcCount) || 1))),
+    pcCount: hasPcs
+      ? Math.max(1, Math.min(500, Math.round(Number(cafe.pcSpecs.pcCount) || 1)))
+      : 0,
   });
 
   const normalizedUpi = normalizeUpiVpa(
@@ -385,7 +418,7 @@ function sanitizeCafeMutableFields(cafe: Cafe): Record<string, unknown> {
     upiId: clampString(normalizedUpi, 100),
   });
 
-  const consoles = (cafe.consoles || []).slice(0, 20).map((c) => ({
+  const consoles = (cafe.consoles || []).slice(0, 50).map((c) => ({
     id: clampString(c.id, 80) || `con-${Date.now()}`,
     name: clampString(c.name, 80),
     pricePerHour: Math.max(1, Math.min(50000, Math.round(Number(c.pricePerHour) || 100))),
@@ -398,6 +431,28 @@ function sanitizeCafeMutableFields(cafe: Cafe): Record<string, unknown> {
       Math.min(8, Math.round(Number(c.maxPlayersPerConsole) || 4))
     ),
     count: Math.max(1, Math.min(50, Math.round(Number(c.count) || 1))),
+  }));
+
+  const racingSims = (cafe.racingSims || []).slice(0, 50).map((s, idx) => ({
+    id: clampString(s.id, 80) || `sim-${Date.now()}-${idx}`,
+    name: clampString(s.name, 80) || `Racing Sim #${idx + 1}`,
+    wheelbaseSpec:
+      clampString(s.wheelbaseSpec, 120) || 'Direct Drive Wheel + Pedals',
+    motionAndDisplay:
+      clampString(s.motionAndDisplay, 120) || 'Cockpit + Ultrawide Display',
+    pricePerHour: Math.max(1, Math.min(50000, Math.round(Number(s.pricePerHour) || 250))),
+    count: Math.max(1, Math.min(50, Math.round(Number(s.count) || 1))),
+  }));
+
+  const vrRigs = (cafe.vrRigs || []).slice(0, 50).map((v, idx) => ({
+    id: clampString(v.id, 80) || `vr-${Date.now()}-${idx}`,
+    name: clampString(v.name, 80) || `VR Rig #${idx + 1}`,
+    headsetSpec:
+      clampString(v.headsetSpec, 120) || 'Meta Quest 3 / PCVR Headset',
+    playSpace:
+      clampString(v.playSpace, 120) || 'Roomscale Tracked Bay',
+    pricePerHour: Math.max(1, Math.min(50000, Math.round(Number(v.pricePerHour) || 300))),
+    count: Math.max(1, Math.min(50, Math.round(Number(v.count) || 1))),
   }));
 
   const snacks = (cafe.snacks || []).slice(0, 60).map((s) =>
@@ -433,10 +488,15 @@ function sanitizeCafeMutableFields(cafe: Cafe): Record<string, unknown> {
     address: clampString(cafe.address || `${cafe.area}, ${cafe.city}`, 240),
     openHours: clampString(cafe.openHours || '10:00 AM – 11:00 PM', 80),
     description: cafe.description ? clampString(cafe.description, 600) : undefined,
+    hasPcs,
     hourlyPcPrice: Math.max(1, Math.min(50000, Math.round(Number(cafe.hourlyPcPrice) || 100))),
     pcSpecs,
     hasConsoles: Boolean(cafe.hasConsoles && consoles.length > 0),
     consoles,
+    hasRacingSims: Boolean(cafe.hasRacingSims && racingSims.length > 0),
+    racingSims,
+    hasVrRigs: Boolean(cafe.hasVrRigs && vrRigs.length > 0),
+    vrRigs,
     snacks,
     payoutDetails,
     imageUrl: safeImageUrl,
@@ -564,7 +624,10 @@ function mapDocToBooking(docId: string, raw: Record<string, unknown>): Booking {
     gamerName: typeof raw.gamerName === 'string' ? raw.gamerName : 'Gamer',
     gamerPhone: typeof raw.gamerPhone === 'string' ? raw.gamerPhone : '',
     stationType:
-      raw.stationType === 'console' || raw.stationType === 'mixed'
+      raw.stationType === 'console' ||
+      raw.stationType === 'racing_sim' ||
+      raw.stationType === 'vr' ||
+      raw.stationType === 'mixed'
         ? raw.stationType
         : 'pc',
     stationLabel: typeof raw.stationLabel === 'string' ? raw.stationLabel : '',

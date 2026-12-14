@@ -7,11 +7,18 @@ import {
   LogOut,
   Plus,
   ShieldCheck,
+  Split,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { Cafe, ConsoleOption, UserSession } from '../types/wasdo';
+import type {
+  Cafe,
+  ConsoleOption,
+  RacingSimOption,
+  UserSession,
+  VrRigOption,
+} from '../types/wasdo';
 import { readUploadedImage } from '../lib/imageUpload';
 import { buildSampleCafeUpiId, isValidUpiVpa } from '../lib/payments';
 import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
@@ -28,7 +35,13 @@ import {
   normalizeLegacyGpu,
   normalizeLegacyMonitorHz,
   normalizeLegacyRam,
+  QUICK_RACING_SIM_TEMPLATES,
+  QUICK_VR_RIG_TEMPLATES,
   RAM_PRESETS,
+  SIM_DISPLAY_MOTION_PRESETS,
+  SIM_WHEELBASE_PRESETS,
+  VR_HEADSET_PRESETS,
+  VR_PLAYSPACE_PRESETS,
 } from '../lib/presets';
 
 interface ProfileViewProps {
@@ -121,6 +134,9 @@ export function ProfileView({
   const [cafeGallery, setCafeGallery] = useState<string[]>(
     (activeCafe?.galleryImages || []).slice(0, MAX_GALLERY_PHOTOS)
   );
+  const [cafeHasPcs, setCafeHasPcs] = useState<boolean>(
+    activeCafe?.hasPcs !== false
+  );
   const [cafeHourlyPcPrice, setCafeHourlyPcPrice] = useState<string>(
     String(activeCafe?.hourlyPcPrice || 120)
   );
@@ -146,6 +162,50 @@ export function ProfileView({
       count: String(c.count),
     }))
   );
+  const [cafeHasRacingSims, setCafeHasRacingSims] = useState<boolean>(
+    Boolean(activeCafe?.hasRacingSims && (activeCafe?.racingSims?.length || 0) > 0)
+  );
+  const [cafeRacingSims, setCafeRacingSims] = useState<
+    Array<{
+      id: string;
+      name: string;
+      wheelbaseSpec: string;
+      motionAndDisplay: string;
+      pricePerHour: string;
+      count: string;
+    }>
+  >(() =>
+    (activeCafe?.racingSims || []).map((s) => ({
+      id: s.id,
+      name: s.name,
+      wheelbaseSpec: s.wheelbaseSpec,
+      motionAndDisplay: s.motionAndDisplay,
+      pricePerHour: String(s.pricePerHour),
+      count: String(s.count),
+    }))
+  );
+  const [cafeHasVrRigs, setCafeHasVrRigs] = useState<boolean>(
+    Boolean(activeCafe?.hasVrRigs && (activeCafe?.vrRigs?.length || 0) > 0)
+  );
+  const [cafeVrRigs, setCafeVrRigs] = useState<
+    Array<{
+      id: string;
+      name: string;
+      headsetSpec: string;
+      playSpace: string;
+      pricePerHour: string;
+      count: string;
+    }>
+  >(() =>
+    (activeCafe?.vrRigs || []).map((v) => ({
+      id: v.id,
+      name: v.name,
+      headsetSpec: v.headsetSpec,
+      playSpace: v.playSpace,
+      pricePerHour: String(v.pricePerHour),
+      count: String(v.count),
+    }))
+  );
   const [uploadingCafeImages, setUploadingCafeImages] = useState(false);
   const [savingCafe, setSavingCafe] = useState(false);
   const [cafeSavedMsg, setCafeSavedMsg] = useState('');
@@ -160,12 +220,13 @@ export function ProfileView({
     setCafeAddress(activeCafe.address);
     setCafeHours(activeCafe.openHours);
     setCafeDesc(activeCafe.description || '');
+    setCafeHasPcs(activeCafe.hasPcs !== false);
     setCafeGpu(normalizeLegacyGpu(activeCafe.pcSpecs?.gpu));
     setCafeCpu(normalizeLegacyCpu(activeCafe.pcSpecs?.cpu));
     setCafeRam(normalizeLegacyRam(activeCafe.pcSpecs?.ram));
     setCafeMonitorHz(String(normalizeLegacyMonitorHz(activeCafe.pcSpecs?.monitorHz)));
     setCafeMonitorDetails(activeCafe.pcSpecs?.monitorDetails || '');
-    setCafePcCount(String(activeCafe.pcSpecs?.pcCount || 10));
+    setCafePcCount(String(Math.max(1, activeCafe.pcSpecs?.pcCount || 10)));
     setCafeSpecsProofUrl(activeCafe.specsProofImageUrl || '');
     setCafePayeeName(
       activeCafe.payoutDetails?.accountHolderName || activeCafe.name
@@ -189,8 +250,44 @@ export function ProfileView({
         count: String(c.count),
       }))
     );
+    setCafeHasRacingSims(
+      Boolean(activeCafe.hasRacingSims && (activeCafe.racingSims?.length || 0) > 0)
+    );
+    setCafeRacingSims(
+      (activeCafe.racingSims || []).map((s) => ({
+        id: s.id,
+        name: s.name,
+        wheelbaseSpec: s.wheelbaseSpec,
+        motionAndDisplay: s.motionAndDisplay,
+        pricePerHour: String(s.pricePerHour),
+        count: String(s.count),
+      }))
+    );
+    setCafeHasVrRigs(
+      Boolean(activeCafe.hasVrRigs && (activeCafe.vrRigs?.length || 0) > 0)
+    );
+    setCafeVrRigs(
+      (activeCafe.vrRigs || []).map((v) => ({
+        id: v.id,
+        name: v.name,
+        headsetSpec: v.headsetSpec,
+        playSpace: v.playSpace,
+        pricePerHour: String(v.pricePerHour),
+        count: String(v.count),
+      }))
+    );
     setCafeSavedMsg('');
-  }, [activeCafe?.id, activeCafe?.consoles, activeCafe?.hasConsoles, activeCafe?.hourlyPcPrice]);
+  }, [
+    activeCafe?.id,
+    activeCafe?.hasPcs,
+    activeCafe?.consoles,
+    activeCafe?.hasConsoles,
+    activeCafe?.racingSims,
+    activeCafe?.hasRacingSims,
+    activeCafe?.vrRigs,
+    activeCafe?.hasVrRigs,
+    activeCafe?.hourlyPcPrice,
+  ]);
 
   const resolvedCafeCity =
     cafeCityOption === CITY_OTHER_VALUE ? cafeCustomCity.trim() : cafeCityOption;
@@ -307,9 +404,9 @@ export function ProfileView({
       setUploadError('Please select a city and enter your area/locality.');
       return;
     }
-    if (!cafeSpecsProofUrl) {
+    if (cafeHasPcs && !cafeSpecsProofUrl) {
       setUploadError(
-        'Specs Verification Photo / Screenshot is required before saving verified PC specs.'
+        'Specs Verification Photo / Screenshot is required when Gaming PCs are enabled.'
       );
       return;
     }
@@ -323,12 +420,26 @@ export function ProfileView({
       );
       return;
     }
-    const parsedHourlyPcPrice = Math.max(
+
+    let parsedHourlyPcPrice = Math.max(
       1,
-      Math.min(50000, Math.round(Number(cafeHourlyPcPrice) || 0))
+      Math.min(50000, Math.round(Number(cafeHourlyPcPrice) || 120))
     );
-    if (!Number.isFinite(Number(cafeHourlyPcPrice)) || Number(cafeHourlyPcPrice) <= 0) {
-      setUploadError('Enter a valid hourly PC rate in ₹.');
+    if (cafeHasPcs) {
+      if (!Number.isFinite(Number(cafeHourlyPcPrice)) || Number(cafeHourlyPcPrice) <= 0) {
+        setUploadError('Enter a valid hourly PC rate in ₹.');
+        return;
+      }
+      parsedHourlyPcPrice = Math.max(
+        1,
+        Math.min(50000, Math.round(Number(cafeHourlyPcPrice)))
+      );
+    }
+
+    if (!cafeHasPcs && !cafeHasConsoles && !cafeHasRacingSims && !cafeHasVrRigs) {
+      setUploadError(
+        'Enable at least one station zone (Gaming PCs, Consoles, Racing Sims, or VR Rigs).'
+      );
       return;
     }
 
@@ -375,7 +486,81 @@ export function ProfileView({
       }));
     }
 
-    const parsedPcCount = Math.max(1, Math.min(500, Math.round(Number(cafePcCount) || 1)));
+    let normalizedSims: RacingSimOption[] = [];
+    if (cafeHasRacingSims) {
+      if (cafeRacingSims.length === 0) {
+        setUploadError('Add at least 1 Racing Sim rig or switch Racing Sims off.');
+        return;
+      }
+      for (const sim of cafeRacingSims) {
+        if (!sim.name.trim()) {
+          setUploadError('Every Racing Sim rig must have an independent name.');
+          return;
+        }
+        if (!sim.wheelbaseSpec.trim() || !sim.motionAndDisplay.trim()) {
+          setUploadError(`Enter wheelbase and motion/display specs for ${sim.name.trim()}.`);
+          return;
+        }
+        const rate = Number(sim.pricePerHour);
+        if (!Number.isFinite(rate) || rate <= 0) {
+          setUploadError(`Enter a valid hourly rate for ${sim.name.trim()}.`);
+          return;
+        }
+        const cnt = Number(sim.count);
+        if (!Number.isFinite(cnt) || cnt < 1) {
+          setUploadError(`Enter at least 1 unit for ${sim.name.trim()}.`);
+          return;
+        }
+      }
+      normalizedSims = cafeRacingSims.map((s, idx) => ({
+        id: s.id || `sim-${Date.now()}-${idx}`,
+        name: s.name.trim(),
+        wheelbaseSpec: s.wheelbaseSpec.trim(),
+        motionAndDisplay: s.motionAndDisplay.trim(),
+        pricePerHour: Math.round(Number(s.pricePerHour)),
+        count: Math.max(1, Math.round(Number(s.count))),
+      }));
+    }
+
+    let normalizedVr: VrRigOption[] = [];
+    if (cafeHasVrRigs) {
+      if (cafeVrRigs.length === 0) {
+        setUploadError('Add at least 1 VR Rig or switch VR Rigs off.');
+        return;
+      }
+      for (const vr of cafeVrRigs) {
+        if (!vr.name.trim()) {
+          setUploadError('Every VR Rig must have an independent name.');
+          return;
+        }
+        if (!vr.headsetSpec.trim() || !vr.playSpace.trim()) {
+          setUploadError(`Enter headset and play space specs for ${vr.name.trim()}.`);
+          return;
+        }
+        const rate = Number(vr.pricePerHour);
+        if (!Number.isFinite(rate) || rate <= 0) {
+          setUploadError(`Enter a valid hourly rate for ${vr.name.trim()}.`);
+          return;
+        }
+        const cnt = Number(vr.count);
+        if (!Number.isFinite(cnt) || cnt < 1) {
+          setUploadError(`Enter at least 1 unit for ${vr.name.trim()}.`);
+          return;
+        }
+      }
+      normalizedVr = cafeVrRigs.map((v, idx) => ({
+        id: v.id || `vr-${Date.now()}-${idx}`,
+        name: v.name.trim(),
+        headsetSpec: v.headsetSpec.trim(),
+        playSpace: v.playSpace.trim(),
+        pricePerHour: Math.round(Number(v.pricePerHour)),
+        count: Math.max(1, Math.round(Number(v.count))),
+      }));
+    }
+
+    const parsedPcCount = cafeHasPcs
+      ? Math.max(1, Math.min(500, Math.round(Number(cafePcCount) || 1)))
+      : 0;
     setSavingCafe(true);
     setCafeSavedMsg('');
     setUploadError('');
@@ -388,17 +573,22 @@ export function ProfileView({
         address: cafeAddress.trim() || `${cafeArea.trim()}, ${resolvedCafeCity}`,
         openHours: cafeHours.trim() || activeCafe.openHours,
         description: cafeDesc.trim(),
+        hasPcs: cafeHasPcs,
         hourlyPcPrice: parsedHourlyPcPrice,
         pcSpecs: {
-          gpu: cafeGpu,
-          cpu: cafeCpu,
-          ram: cafeRam,
-          monitorHz: Number(cafeMonitorHz) || 240,
-          monitorDetails: cafeMonitorDetails.trim() || undefined,
+          gpu: cafeHasPcs ? cafeGpu : 'N/A (No PC Zone)',
+          cpu: cafeHasPcs ? cafeCpu : 'N/A (No PC Zone)',
+          ram: cafeHasPcs ? cafeRam : 'N/A',
+          monitorHz: cafeHasPcs ? Number(cafeMonitorHz) || 240 : 144,
+          monitorDetails: cafeHasPcs ? cafeMonitorDetails.trim() || undefined : undefined,
           pcCount: parsedPcCount,
         },
         hasConsoles: cafeHasConsoles && normalizedConsoles.length > 0,
         consoles: normalizedConsoles,
+        hasRacingSims: cafeHasRacingSims && normalizedSims.length > 0,
+        racingSims: normalizedSims,
+        hasVrRigs: cafeHasVrRigs && normalizedVr.length > 0,
+        vrRigs: normalizedVr,
         payoutDetails: {
           payoutMethod: 'upi',
           accountHolderName: cafePayeeName.trim(),
@@ -406,7 +596,7 @@ export function ProfileView({
         },
         imageUrl: cafeCoverUrl,
         galleryImages: cafeGallery.slice(0, MAX_GALLERY_PHOTOS),
-        specsProofImageUrl: cafeSpecsProofUrl,
+        specsProofImageUrl: cafeSpecsProofUrl || undefined,
         specsVerified: Boolean(cafeSpecsProofUrl),
       });
       setCafeSavedMsg('Published!');
@@ -861,197 +1051,233 @@ export function ProfileView({
             />
           </div>
 
-          {/* Anti-Clickbait Standardized PC Hardware Specs + Proof Photo */}
+          {/* Anti-Clickbait Standardized PC Hardware Specs + Independent PC Toggle */}
           <div className="pt-4 border-t border-[#E5E7EB] space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold text-[#111827]">
-                Verified PC Rig Specifications
-              </h3>
-              <p className="text-xs text-[#6B7280] mt-0.5">
-                Standardized tiers prevent clickbait specs. Upload a setup or Task Manager / DxDiag proof photo to display the Specs Verified badge.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <label
-                  htmlFor="edit-cafe-gpu"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  Graphics Card (GPU) *
-                </label>
-                <select
-                  id="edit-cafe-gpu"
-                  value={cafeGpu}
-                  onChange={(e) => setCafeGpu(e.target.value)}
-                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                >
-                  {GPU_PRESETS.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset}
-                    </option>
-                  ))}
-                </select>
+                <h3 className="text-sm font-semibold text-[#111827]">
+                  Gaming PC Zone &amp; Verified Rig Specifications
+                </h3>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Toggle off if your venue only offers Consoles, Racing Sims, or VR Rigs.
+                </p>
               </div>
-
-              <div>
-                <label
-                  htmlFor="edit-cafe-cpu"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  Processor (CPU) *
-                </label>
-                <select
-                  id="edit-cafe-cpu"
-                  value={cafeCpu}
-                  onChange={(e) => setCafeCpu(e.target.value)}
-                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                >
-                  {CPU_PRESETS.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label
-                  htmlFor="edit-cafe-ram"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  RAM *
-                </label>
-                <select
-                  id="edit-cafe-ram"
-                  value={cafeRam}
-                  onChange={(e) => setCafeRam(e.target.value)}
-                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                >
-                  {RAM_PRESETS.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="edit-cafe-hz"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  Monitor Refresh Rate *
-                </label>
-                <select
-                  id="edit-cafe-hz"
-                  value={cafeMonitorHz}
-                  onChange={(e) => setCafeMonitorHz(e.target.value)}
-                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
-                >
-                  {MONITOR_HZ_PRESETS.map((hzPreset) => (
-                    <option key={hzPreset} value={String(hzPreset)}>
-                      {hzPreset}Hz
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="edit-cafe-pccount"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  Total PCs *
-                </label>
-                <input
-                  id="edit-cafe-pccount"
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={cafePcCount}
-                  onChange={(e) => setCafePcCount(e.target.value)}
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="edit-cafe-monitordetails"
-                className="block text-xs font-medium text-[#374151] mb-1"
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cafeHasPcs}
+                onClick={() => setCafeHasPcs((prev) => !prev)}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto ${
+                  cafeHasPcs
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#6B7280] border-[#E5E7EB]'
+                }`}
               >
-                Monitor Size / Panel (optional)
-              </label>
-              <input
-                id="edit-cafe-monitordetails"
-                type="text"
-                value={cafeMonitorDetails}
-                onChange={(e) => setCafeMonitorDetails(e.target.value)}
-                placeholder='e.g. 27" QHD IPS'
-                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-              />
+                {cafeHasPcs ? 'Gaming PCs Enabled' : 'Gaming PCs Off'}
+              </button>
             </div>
 
-            {/* Specs Verification Photo / Screenshot */}
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-medium text-[#374151] inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#111827]" />
-                  <span>Specs Verification Photo / Screenshot *</span>
-                </p>
-                <label className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{cafeSpecsProofUrl ? 'Replace Proof' : 'Upload Proof *'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleSpecsProofUpload}
-                    className="sr-only"
-                  />
-                </label>
-              </div>
-              {cafeSpecsProofUrl ? (
-                <div className="relative rounded-xl overflow-hidden border border-[#E5E7EB] bg-white aspect-[16/9] max-h-48">
-                  <img
-                    src={cafeSpecsProofUrl}
-                    alt={`${cafeName} specs verification`}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute bottom-2 left-2 px-2.5 py-1 rounded-md bg-white/95 border border-[#E5E7EB] text-[11px] font-semibold text-[#111827] inline-flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Specs Verified</span>
+            {cafeHasPcs && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="edit-cafe-gpu"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Graphics Card (GPU) *
+                    </label>
+                    <select
+                      id="edit-cafe-gpu"
+                      value={cafeGpu}
+                      onChange={(e) => setCafeGpu(e.target.value)}
+                      className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                    >
+                      {GPU_PRESETS.map((preset) => (
+                        <option key={preset} value={preset}>
+                          {preset}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setCafeSpecsProofUrl('')}
-                    aria-label="Remove specs verification photo"
-                    className="absolute top-2 right-2 w-8 h-8 rounded-lg bg-white/95 border border-[#E5E7EB] text-[#111827] hover:text-[#B91C1C] flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+
+                  <div>
+                    <label
+                      htmlFor="edit-cafe-cpu"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Processor (CPU) *
+                    </label>
+                    <select
+                      id="edit-cafe-cpu"
+                      value={cafeCpu}
+                      onChange={(e) => setCafeCpu(e.target.value)}
+                      className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                    >
+                      {CPU_PRESETS.map((preset) => (
+                        <option key={preset} value={preset}>
+                          {preset}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              ) : (
-                <p className="text-xs text-[#6B7280] p-4 bg-white border border-dashed border-[#D1D5DB] rounded-xl">
-                  Required — upload a photo of your gaming rig or Task Manager / DxDiag screen to display the Specs Verified badge.
-                </p>
-              )}
-            </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                  <div>
+                    <label
+                      htmlFor="edit-cafe-pcprice"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      PC Rate (₹/hr) *
+                    </label>
+                    <input
+                      id="edit-cafe-pcprice"
+                      type="number"
+                      min={10}
+                      value={cafeHourlyPcPrice}
+                      onChange={(e) => setCafeHourlyPcPrice(e.target.value)}
+                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="edit-cafe-ram"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      RAM *
+                    </label>
+                    <select
+                      id="edit-cafe-ram"
+                      value={cafeRam}
+                      onChange={(e) => setCafeRam(e.target.value)}
+                      className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                    >
+                      {RAM_PRESETS.map((preset) => (
+                        <option key={preset} value={preset}>
+                          {preset}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="edit-cafe-hz"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Refresh Rate *
+                    </label>
+                    <select
+                      id="edit-cafe-hz"
+                      value={cafeMonitorHz}
+                      onChange={(e) => setCafeMonitorHz(e.target.value)}
+                      className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                    >
+                      {MONITOR_HZ_PRESETS.map((hzPreset) => (
+                        <option key={hzPreset} value={String(hzPreset)}>
+                          {hzPreset}Hz
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="edit-cafe-pccount"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Total PCs *
+                    </label>
+                    <input
+                      id="edit-cafe-pccount"
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={cafePcCount}
+                      onChange={(e) => setCafePcCount(e.target.value)}
+                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="edit-cafe-monitordetails"
+                    className="block text-xs font-medium text-[#374151] mb-1"
+                  >
+                    Monitor Size / Panel (optional)
+                  </label>
+                  <input
+                    id="edit-cafe-monitordetails"
+                    type="text"
+                    value={cafeMonitorDetails}
+                    onChange={(e) => setCafeMonitorDetails(e.target.value)}
+                    placeholder='e.g. 27" QHD IPS'
+                    className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                  />
+                </div>
+
+                {/* Specs Verification Photo / Screenshot */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-[#374151] inline-flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#111827]" />
+                      <span>Specs Verification Photo / Screenshot *</span>
+                    </p>
+                    <label className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{cafeSpecsProofUrl ? 'Replace Proof' : 'Upload Proof *'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleSpecsProofUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                  {cafeSpecsProofUrl ? (
+                    <div className="relative rounded-xl overflow-hidden border border-[#E5E7EB] bg-white aspect-[16/9] max-h-48">
+                      <img
+                        src={cafeSpecsProofUrl}
+                        alt={`${cafeName} specs verification`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute bottom-2 left-2 px-2.5 py-1 rounded-md bg-white/95 border border-[#E5E7EB] text-[11px] font-semibold text-[#111827] inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>Specs Verified</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCafeSpecsProofUrl('')}
+                        aria-label="Remove specs verification photo"
+                        className="absolute top-2 right-2 w-8 h-8 rounded-lg bg-white/95 border border-[#E5E7EB] text-[#111827] hover:text-[#B91C1C] flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#6B7280] p-4 bg-white border border-dashed border-[#D1D5DB] rounded-xl">
+                      Required — upload a photo of your gaming rig or Task Manager / DxDiag screen to display the Specs Verified badge.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
-          {/* PC Rate & Console Extra-Player Pricing */}
+          {/* Consoles & Extra-Player Pricing */}
           <div className="pt-4 border-t border-[#E5E7EB] space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-[#111827] inline-flex items-center gap-1.5">
                   <Gamepad2 className="w-4 h-4" />
-                  <span>Station &amp; Console Extra-Player Pricing</span>
+                  <span>Console Stations &amp; Extra-Player Pricing</span>
                 </h3>
                 <p className="text-xs text-[#6B7280] mt-0.5">
-                  Set your PC rate and decide how much extra to charge per extra controller on consoles.
+                  Configure consoles independently or split multi-unit entries to price each console separately.
                 </p>
               </div>
               <button
@@ -1080,25 +1306,8 @@ export function ProfileView({
                     : 'bg-white text-[#6B7280] border-[#E5E7EB]'
                 }`}
               >
-                {cafeHasConsoles ? 'Consoles Enabled' : 'PC-Only (Enable Consoles)'}
+                {cafeHasConsoles ? 'Consoles Enabled' : 'Consoles Off'}
               </button>
-            </div>
-
-            <div className="sm:max-w-xs">
-              <label
-                htmlFor="edit-cafe-pcprice"
-                className="block text-xs font-medium text-[#374151] mb-1"
-              >
-                PC Hourly Rate (₹/hr) *
-              </label>
-              <input
-                id="edit-cafe-pcprice"
-                type="number"
-                min={10}
-                value={cafeHourlyPcPrice}
-                onChange={(e) => setCafeHourlyPcPrice(e.target.value)}
-                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
-              />
             </div>
 
             {cafeHasConsoles && (
@@ -1113,30 +1322,56 @@ export function ProfileView({
                     1,
                     Math.min(8, Math.round(Number(row.maxPlayersPerConsole || '4') || 4))
                   );
+                  const unitCount = Math.max(1, Math.round(Number(row.count) || 1));
                   return (
                     <div
                       key={row.id}
                       className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium text-[#6B7280]">
                           Console #{idx + 1}
                         </span>
-                        {cafeConsoles.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCafeConsoles((prev) =>
-                                prev.filter((r) => r.id !== row.id)
-                              )
-                            }
-                            aria-label="Remove console"
-                            className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Remove</span>
-                          </button>
-                        )}
+                        <div className="flex items-center gap-3">
+                          {unitCount > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCafeConsoles((prev) =>
+                                  prev.flatMap((r) => {
+                                    if (r.id !== row.id) return [r];
+                                    const base = r.name.trim() || 'Console';
+                                    return Array.from({ length: Math.min(20, unitCount) }, (_, i) => ({
+                                      ...r,
+                                      id: `${r.id}-u-${i + 1}-${Date.now()}`,
+                                      name: `${base} #${i + 1}`,
+                                      count: '1',
+                                    }));
+                                  })
+                                )
+                              }
+                              className="text-xs font-medium text-[#111827] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Split className="w-3.5 h-3.5" />
+                              <span>Split into {unitCount} Independent</span>
+                            </button>
+                          )}
+                          {cafeConsoles.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCafeConsoles((prev) =>
+                                  prev.filter((r) => r.id !== row.id)
+                                )
+                              }
+                              aria-label="Remove console"
+                              className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -1180,7 +1415,7 @@ export function ProfileView({
                         </div>
                         <div className="sm:col-span-3">
                           <label className="block text-xs text-[#6B7280] mb-1">
-                            No. of Consoles *
+                            Units *
                           </label>
                           <input
                             type="number"
@@ -1276,7 +1511,603 @@ export function ProfileView({
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Add another console</span>
+                  <span>Add Console</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Racing Simulators (Independent Rigs) */}
+          <div className="pt-4 border-t border-[#E5E7EB] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[#111827]">
+                  Racing Simulators (Independent Rigs)
+                </h3>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Add every sim cockpit independently with its own wheelbase, motion/display, and hourly price.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cafeHasRacingSims}
+                onClick={() => {
+                  const next = !cafeHasRacingSims;
+                  setCafeHasRacingSims(next);
+                  if (next && cafeRacingSims.length === 0) {
+                    const tpl = QUICK_RACING_SIM_TEMPLATES[1];
+                    setCafeRacingSims([
+                      {
+                        id: `sim-${Date.now()}`,
+                        name: tpl.name,
+                        wheelbaseSpec: tpl.wheelbaseSpec,
+                        motionAndDisplay: tpl.motionAndDisplay,
+                        pricePerHour: tpl.pricePerHour,
+                        count: '1',
+                      },
+                    ]);
+                  }
+                }}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto ${
+                  cafeHasRacingSims
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#6B7280] border-[#E5E7EB]'
+                }`}
+              >
+                {cafeHasRacingSims ? 'Racing Sims Enabled' : 'Racing Sims Off'}
+              </button>
+            </div>
+
+            {cafeHasRacingSims && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-[#6B7280]">Quick add:</span>
+                  {QUICK_RACING_SIM_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.name}
+                      type="button"
+                      onClick={() =>
+                        setCafeRacingSims((prev) => [
+                          ...prev,
+                          {
+                            id: `sim-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            name: tpl.name,
+                            wheelbaseSpec: tpl.wheelbaseSpec,
+                            motionAndDisplay: tpl.motionAndDisplay,
+                            pricePerHour: tpl.pricePerHour,
+                            count: '1',
+                          },
+                        ])
+                      }
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] cursor-pointer"
+                    >
+                      + {tpl.name}
+                    </button>
+                  ))}
+                </div>
+
+                {cafeRacingSims.map((sim, idx) => {
+                  const unitCount = Math.max(1, Math.round(Number(sim.count) || 1));
+                  return (
+                    <div
+                      key={sim.id}
+                      className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#111827]">
+                          {unitCount === 1
+                            ? `Independent Racing Sim #${idx + 1}`
+                            : `Racing Sim Group #${idx + 1} (${unitCount} rigs)`}
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {unitCount > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCafeRacingSims((prev) =>
+                                  prev.flatMap((r) => {
+                                    if (r.id !== sim.id) return [r];
+                                    const base = r.name.trim() || 'Racing Sim';
+                                    return Array.from({ length: Math.min(20, unitCount) }, (_, i) => ({
+                                      ...r,
+                                      id: `${r.id}-u-${i + 1}-${Date.now()}`,
+                                      name: `${base} #${i + 1}`,
+                                      count: '1',
+                                    }));
+                                  })
+                                )
+                              }
+                              className="text-xs font-medium text-[#111827] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Split className="w-3.5 h-3.5" />
+                              <span>Split into {unitCount} Independent Sims</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCafeRacingSims((prev) =>
+                                prev.filter((r) => r.id !== sim.id)
+                              )
+                            }
+                            aria-label="Remove racing sim"
+                            className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-6">
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            Rig Name / Bay Label *
+                          </label>
+                          <input
+                            type="text"
+                            value={sim.name}
+                            onChange={(e) =>
+                              setCafeRacingSims((prev) =>
+                                prev.map((r) =>
+                                  r.id === sim.id ? { ...r, name: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-sm text-[#111827] focus:bg-white focus:border-[#111827]"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            Rate (₹/hr) *
+                          </label>
+                          <input
+                            type="number"
+                            min={10}
+                            value={sim.pricePerHour}
+                            onChange={(e) =>
+                              setCafeRacingSims((prev) =>
+                                prev.map((r) =>
+                                  r.id === sim.id
+                                    ? { ...r, pricePerHour: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            Units *
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={sim.count}
+                            onChange={(e) =>
+                              setCafeRacingSims((prev) =>
+                                prev.map((r) =>
+                                  r.id === sim.id ? { ...r, count: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="block text-xs text-[#6B7280]">
+                              Wheelbase &amp; Pedals *
+                            </label>
+                            <select
+                              aria-label="Wheelbase preset"
+                              value=""
+                              onChange={(e) => {
+                                if (!e.target.value) return;
+                                setCafeRacingSims((prev) =>
+                                  prev.map((r) =>
+                                    r.id === sim.id
+                                      ? { ...r, wheelbaseSpec: e.target.value }
+                                      : r
+                                  )
+                                );
+                              }}
+                              className="text-[11px] text-[#111827] bg-transparent underline cursor-pointer max-w-[140px]"
+                            >
+                              <option value="">Presets...</option>
+                              {SIM_WHEELBASE_PRESETS.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <input
+                            type="text"
+                            value={sim.wheelbaseSpec}
+                            onChange={(e) =>
+                              setCafeRacingSims((prev) =>
+                                prev.map((r) =>
+                                  r.id === sim.id
+                                    ? { ...r, wheelbaseSpec: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs text-[#111827] focus:bg-white focus:border-[#111827]"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="block text-xs text-[#6B7280]">
+                              Motion &amp; Display *
+                            </label>
+                            <select
+                              aria-label="Motion and display preset"
+                              value=""
+                              onChange={(e) => {
+                                if (!e.target.value) return;
+                                setCafeRacingSims((prev) =>
+                                  prev.map((r) =>
+                                    r.id === sim.id
+                                      ? { ...r, motionAndDisplay: e.target.value }
+                                      : r
+                                  )
+                                );
+                              }}
+                              className="text-[11px] text-[#111827] bg-transparent underline cursor-pointer max-w-[140px]"
+                            >
+                              <option value="">Presets...</option>
+                              {SIM_DISPLAY_MOTION_PRESETS.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <input
+                            type="text"
+                            value={sim.motionAndDisplay}
+                            onChange={(e) =>
+                              setCafeRacingSims((prev) =>
+                                prev.map((r) =>
+                                  r.id === sim.id
+                                    ? { ...r, motionAndDisplay: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs text-[#111827] focus:bg-white focus:border-[#111827]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCafeRacingSims((prev) => [
+                      ...prev,
+                      {
+                        id: `sim-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        name: `Racing Sim #${prev.length + 1}`,
+                        wheelbaseSpec: SIM_WHEELBASE_PRESETS[3],
+                        motionAndDisplay: SIM_DISPLAY_MOTION_PRESETS[3],
+                        pricePerHour: '300',
+                        count: '1',
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Independent Racing Sim</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* VR Rigs (Independent Rigs) */}
+          <div className="pt-4 border-t border-[#E5E7EB] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[#111827]">
+                  VR Rigs (Independent Rigs)
+                </h3>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Configure each VR headset bay independently with its own headset, play space, and ₹/hr rate.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cafeHasVrRigs}
+                onClick={() => {
+                  const next = !cafeHasVrRigs;
+                  setCafeHasVrRigs(next);
+                  if (next && cafeVrRigs.length === 0) {
+                    const tpl = QUICK_VR_RIG_TEMPLATES[0];
+                    setCafeVrRigs([
+                      {
+                        id: `vr-${Date.now()}`,
+                        name: tpl.name,
+                        headsetSpec: tpl.headsetSpec,
+                        playSpace: tpl.playSpace,
+                        pricePerHour: tpl.pricePerHour,
+                        count: '1',
+                      },
+                    ]);
+                  }
+                }}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto ${
+                  cafeHasVrRigs
+                    ? 'bg-[#111827] text-white border-[#111827]'
+                    : 'bg-white text-[#6B7280] border-[#E5E7EB]'
+                }`}
+              >
+                {cafeHasVrRigs ? 'VR Rigs Enabled' : 'VR Rigs Off'}
+              </button>
+            </div>
+
+            {cafeHasVrRigs && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-[#6B7280]">Quick add:</span>
+                  {QUICK_VR_RIG_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.name}
+                      type="button"
+                      onClick={() =>
+                        setCafeVrRigs((prev) => [
+                          ...prev,
+                          {
+                            id: `vr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            name: tpl.name,
+                            headsetSpec: tpl.headsetSpec,
+                            playSpace: tpl.playSpace,
+                            pricePerHour: tpl.pricePerHour,
+                            count: '1',
+                          },
+                        ])
+                      }
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] cursor-pointer"
+                    >
+                      + {tpl.name}
+                    </button>
+                  ))}
+                </div>
+
+                {cafeVrRigs.map((vr, idx) => {
+                  const unitCount = Math.max(1, Math.round(Number(vr.count) || 1));
+                  return (
+                    <div
+                      key={vr.id}
+                      className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#111827]">
+                          {unitCount === 1
+                            ? `Independent VR Rig #${idx + 1}`
+                            : `VR Rig Group #${idx + 1} (${unitCount} bays)`}
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {unitCount > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCafeVrRigs((prev) =>
+                                  prev.flatMap((r) => {
+                                    if (r.id !== vr.id) return [r];
+                                    const base = r.name.trim() || 'VR Rig';
+                                    return Array.from({ length: Math.min(20, unitCount) }, (_, i) => ({
+                                      ...r,
+                                      id: `${r.id}-u-${i + 1}-${Date.now()}`,
+                                      name: `${base} #${i + 1}`,
+                                      count: '1',
+                                    }));
+                                  })
+                                )
+                              }
+                              className="text-xs font-medium text-[#111827] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Split className="w-3.5 h-3.5" />
+                              <span>Split into {unitCount} Independent Rigs</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCafeVrRigs((prev) =>
+                                prev.filter((r) => r.id !== vr.id)
+                              )
+                            }
+                            aria-label="Remove VR rig"
+                            className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-6">
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            Rig Name / Bay Label *
+                          </label>
+                          <input
+                            type="text"
+                            value={vr.name}
+                            onChange={(e) =>
+                              setCafeVrRigs((prev) =>
+                                prev.map((r) =>
+                                  r.id === vr.id ? { ...r, name: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-sm text-[#111827] focus:bg-white focus:border-[#111827]"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            Rate (₹/hr) *
+                          </label>
+                          <input
+                            type="number"
+                            min={10}
+                            value={vr.pricePerHour}
+                            onChange={(e) =>
+                              setCafeVrRigs((prev) =>
+                                prev.map((r) =>
+                                  r.id === vr.id
+                                    ? { ...r, pricePerHour: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-xs text-[#6B7280] mb-1">
+                            Units *
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={vr.count}
+                            onChange={(e) =>
+                              setCafeVrRigs((prev) =>
+                                prev.map((r) =>
+                                  r.id === vr.id ? { ...r, count: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="block text-xs text-[#6B7280]">
+                              VR Headset *
+                            </label>
+                            <select
+                              aria-label="VR headset preset"
+                              value=""
+                              onChange={(e) => {
+                                if (!e.target.value) return;
+                                setCafeVrRigs((prev) =>
+                                  prev.map((r) =>
+                                    r.id === vr.id
+                                      ? { ...r, headsetSpec: e.target.value }
+                                      : r
+                                  )
+                                );
+                              }}
+                              className="text-[11px] text-[#111827] bg-transparent underline cursor-pointer max-w-[140px]"
+                            >
+                              <option value="">Presets...</option>
+                              {VR_HEADSET_PRESETS.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <input
+                            type="text"
+                            value={vr.headsetSpec}
+                            onChange={(e) =>
+                              setCafeVrRigs((prev) =>
+                                prev.map((r) =>
+                                  r.id === vr.id
+                                    ? { ...r, headsetSpec: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs text-[#111827] focus:bg-white focus:border-[#111827]"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="block text-xs text-[#6B7280]">
+                              Play Space &amp; Tracking *
+                            </label>
+                            <select
+                              aria-label="VR play space preset"
+                              value=""
+                              onChange={(e) => {
+                                if (!e.target.value) return;
+                                setCafeVrRigs((prev) =>
+                                  prev.map((r) =>
+                                    r.id === vr.id
+                                      ? { ...r, playSpace: e.target.value }
+                                      : r
+                                  )
+                                );
+                              }}
+                              className="text-[11px] text-[#111827] bg-transparent underline cursor-pointer max-w-[140px]"
+                            >
+                              <option value="">Presets...</option>
+                              {VR_PLAYSPACE_PRESETS.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <input
+                            type="text"
+                            value={vr.playSpace}
+                            onChange={(e) =>
+                              setCafeVrRigs((prev) =>
+                                prev.map((r) =>
+                                  r.id === vr.id
+                                    ? { ...r, playSpace: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs text-[#111827] focus:bg-white focus:border-[#111827]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCafeVrRigs((prev) => [
+                      ...prev,
+                      {
+                        id: `vr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        name: `VR Rig #${prev.length + 1}`,
+                        headsetSpec: VR_HEADSET_PRESETS[0],
+                        playSpace: VR_PLAYSPACE_PRESETS[0],
+                        pricePerHour: '350',
+                        count: '1',
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Independent VR Rig</span>
                 </button>
               </div>
             )}

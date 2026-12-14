@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Gamepad2, Monitor } from 'lucide-react';
+import { Gamepad2, Gauge, Glasses, Monitor } from 'lucide-react';
 import type { Booking, BookingStatus, Cafe } from '../types/wasdo';
+import { buildCafeFloorPlan } from '../lib/stations';
 
 interface AdminSeatMapViewProps {
   cafe: Cafe;
@@ -57,16 +58,6 @@ function getUpcomingDays(count = 7) {
   return days;
 }
 
-function getConsolePrefix(name: string): string {
-  const lower = name.toLowerCase();
-  if (lower.includes('ps5') || lower.includes('playstation 5')) return 'PS5';
-  if (lower.includes('ps4') || lower.includes('playstation 4')) return 'PS4';
-  if (lower.includes('xbox')) return 'XBX';
-  if (lower.includes('switch') || lower.includes('nintendo')) return 'NSW';
-  const letters = name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  return letters.slice(0, 3) || 'CON';
-}
-
 function extractBookingSeats(b: Booking): string[] {
   if (b.selectedSeats && b.selectedSeats.length > 0) return b.selectedSeats;
   if (b.seatAssigned) {
@@ -86,7 +77,6 @@ export function AdminSeatMapView({
   onEditConsoleRates,
 }: AdminSeatMapViewProps) {
   const upcomingDays = useMemo(() => getUpcomingDays(7), []);
-  const hasConsoles = cafe.hasConsoles && cafe.consoles.length > 0;
 
   const [selectedDate, setSelectedDate] = useState<string>(upcomingDays[0].iso);
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>('06:00 PM');
@@ -138,42 +128,18 @@ export function AdminSeatMapView({
     return map;
   }, [activeBookings, selectedDate, selectedTimeSlot]);
 
-  // Build exact same full PC Zone seats as gamer floor map (up to 500)
-  const pcStations = useMemo(() => {
-    const count = Math.max(1, Math.min(500, cafe.pcSpecs.pcCount));
-    return Array.from({ length: count }, (_, idx) => ({
-      code: `PC-${String(idx + 1).padStart(2, '0')}`,
-      label: `Gaming PC (${cafe.pcSpecs.gpu} · ${cafe.pcSpecs.monitorHz}Hz)`,
-      pricePerHour: cafe.hourlyPcPrice,
-    }));
-  }, [cafe]);
+  const {
+    hasPcs,
+    hasRacingSims,
+    hasVrRigs,
+    pcStations,
+    consoleGroups,
+    racingSimStations,
+    vrRigStations,
+    allStations,
+  } = useMemo(() => buildCafeFloorPlan(cafe), [cafe]);
 
-  // Build exact same full Console Stations as gamer floor map (up to 50 per type)
-  const consoleGroups = useMemo(() => {
-    if (!hasConsoles) return [];
-    const usedPrefixes = new Map<string, number>();
-    return cafe.consoles.map((con) => {
-      const basePrefix = getConsolePrefix(con.name);
-      const seenCount = usedPrefixes.get(basePrefix) || 0;
-      usedPrefixes.set(basePrefix, seenCount + 1);
-      const prefix =
-        seenCount > 0 ? `${basePrefix}${seenCount + 1}` : basePrefix;
-
-      const pods = Array.from(
-        { length: Math.max(1, Math.min(50, con.count)) },
-        (_, idx) => ({
-          code: `${prefix}-${String(idx + 1).padStart(2, '0')}`,
-          label: con.name,
-          pricePerHour: con.pricePerHour,
-        })
-      );
-      return { console: con, pods };
-    });
-  }, [cafe.consoles, hasConsoles]);
-
-  const totalStations =
-    pcStations.length +
-    consoleGroups.reduce((sum, g) => sum + g.pods.length, 0);
+  const totalStations = allStations.length;
   const bookedCount = seatBookingMap.size;
   const availableCount = Math.max(0, totalStations - bookedCount);
 
@@ -183,14 +149,8 @@ export function AdminSeatMapView({
 
   const inspectedStationMeta = useMemo(() => {
     if (!inspectedSeatCode) return null;
-    const pc = pcStations.find((s) => s.code === inspectedSeatCode);
-    if (pc) return pc;
-    for (const g of consoleGroups) {
-      const pod = g.pods.find((p) => p.code === inspectedSeatCode);
-      if (pod) return pod;
-    }
-    return null;
-  }, [inspectedSeatCode, pcStations, consoleGroups]);
+    return allStations.find((s) => s.code === inspectedSeatCode) || null;
+  }, [inspectedSeatCode, allStations]);
 
   return (
     <section className="space-y-5">
@@ -202,9 +162,9 @@ export function AdminSeatMapView({
               Live Station Occupancy
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5">
-              Pick a date and time slot to see which PCs and consoles are
-              booked or available. Tap any booked seat to manage check-in or
-              counter payment.
+              Pick a date and time slot to inspect PCs, consoles, racing sims,
+              and VR rigs. Tap any booked seat to manage check-in or counter
+              payment.
             </p>
           </div>
           <p className="text-xs font-mono text-[#111827] tabular-nums shrink-0">
@@ -307,63 +267,65 @@ export function AdminSeatMapView({
         </div>
 
         {/* PC Zone */}
-        <div className="space-y-3">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-sm font-semibold text-[#111827] inline-flex items-center gap-2">
-              <Monitor className="w-4 h-4" />
-              <span>PC Zone ({pcStations.length} Rigs)</span>
-            </h3>
-            <span className="text-xs text-[#6B7280] font-mono tabular-nums">
-              {cafe.pcSpecs.gpu} · {cafe.pcSpecs.monitorHz}Hz · ₹
-              {cafe.hourlyPcPrice}/hr
-            </span>
-          </div>
+        {hasPcs && pcStations.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#111827] inline-flex items-center gap-2">
+                <Monitor className="w-4 h-4" />
+                <span>PC Zone ({pcStations.length} Rigs)</span>
+              </h3>
+              <span className="text-xs text-[#6B7280] font-mono tabular-nums">
+                {cafe.pcSpecs.gpu} · {cafe.pcSpecs.monitorHz}Hz · ₹
+                {cafe.hourlyPcPrice}/hr
+              </span>
+            </div>
 
-          <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2.5">
-            {pcStations.map((st) => {
-              const booking = seatBookingMap.get(st.code);
-              const isBooked = Boolean(booking);
-              const isInspected = inspectedSeatCode === st.code;
-              const firstName = booking?.gamerName.split(' ')[0] || '';
+            <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2.5">
+              {pcStations.map((st) => {
+                const booking = seatBookingMap.get(st.code);
+                const isBooked = Boolean(booking);
+                const isInspected = inspectedSeatCode === st.code;
+                const firstName = booking?.gamerName.split(' ')[0] || '';
 
-              return (
-                <button
-                  key={st.code}
-                  type="button"
-                  onClick={() =>
-                    setInspectedSeatCode((curr) =>
-                      curr === st.code ? null : st.code
-                    )
-                  }
-                  className={`min-h-[60px] px-2 py-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center ${
-                    isBooked
-                      ? isInspected
-                        ? 'bg-[#111827] text-white border-[#111827] ring-2 ring-[#111827] ring-offset-2'
-                        : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
-                      : isInspected
-                        ? 'bg-white text-[#111827] border-[#111827] ring-2 ring-[#111827] ring-offset-2'
-                        : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
-                  }`}
-                >
-                  <span className="font-mono text-xs font-semibold tabular-nums">
-                    {st.code}
-                  </span>
-                  <span
-                    className={`text-[10px] mt-0.5 truncate max-w-full ${
-                      isBooked ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                return (
+                  <button
+                    key={st.code}
+                    type="button"
+                    onClick={() =>
+                      setInspectedSeatCode((curr) =>
+                        curr === st.code ? null : st.code
+                      )
+                    }
+                    className={`min-h-[60px] px-2 py-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center ${
+                      isBooked
+                        ? isInspected
+                          ? 'bg-[#111827] text-white border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                          : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
+                        : isInspected
+                          ? 'bg-white text-[#111827] border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                          : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
                     }`}
                   >
-                    {isBooked ? firstName || 'Booked' : 'Free'}
-                  </span>
-                </button>
-              );
-            })}
+                    <span className="font-mono text-xs font-semibold tabular-nums">
+                      {st.code}
+                    </span>
+                    <span
+                      className={`text-[10px] mt-0.5 truncate max-w-full ${
+                        isBooked ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                      }`}
+                    >
+                      {isBooked ? firstName || 'Booked' : 'Free'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Console Pods (only if cafe offers consoles) */}
         {consoleGroups.length > 0 ? (
-          <div className="pt-5 border-t border-[#E5E7EB] space-y-5">
+          <div className={`${hasPcs ? 'pt-5 border-t border-[#E5E7EB]' : ''} space-y-5`}>
             {onEditConsoleRates && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium text-[#6B7280]">
@@ -441,9 +403,9 @@ export function AdminSeatMapView({
           </div>
         ) : (
           onEditConsoleRates && (
-            <div className="pt-4 border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2">
+            <div className={`${hasPcs ? 'pt-4 border-t border-[#E5E7EB]' : ''} flex flex-wrap items-center justify-between gap-2`}>
               <p className="text-xs text-[#6B7280]">
-                No console setups configured yet (listed as PC-only).
+                No console setups configured yet.
               </p>
               <button
                 type="button"
@@ -454,6 +416,150 @@ export function AdminSeatMapView({
               </button>
             </div>
           )
+        )}
+
+        {/* Racing Simulators (independent per bay) */}
+        {hasRacingSims && racingSimStations.length > 0 && (
+          <div className="pt-5 border-t border-[#E5E7EB] space-y-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#111827] inline-flex items-center gap-2">
+                <Gauge className="w-4 h-4" />
+                <span>
+                  Racing Simulators ({racingSimStations.length}{' '}
+                  {racingSimStations.length === 1 ? 'Bay' : 'Bays'})
+                </span>
+              </h3>
+              <span className="text-xs text-[#6B7280]">
+                Independent rig specs &amp; hourly rates
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+              {racingSimStations.map((sim) => {
+                const booking = seatBookingMap.get(sim.code);
+                const isBooked = Boolean(booking);
+                const isInspected = inspectedSeatCode === sim.code;
+                const firstName = booking?.gamerName.split(' ')[0] || '';
+
+                return (
+                  <button
+                    key={sim.code}
+                    type="button"
+                    onClick={() =>
+                      setInspectedSeatCode((curr) =>
+                        curr === sim.code ? null : sim.code
+                      )
+                    }
+                    className={`min-h-[74px] px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-1 ${
+                      isBooked
+                        ? isInspected
+                          ? 'bg-[#111827] text-white border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                          : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
+                        : isInspected
+                          ? 'bg-white text-[#111827] border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                          : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="font-mono text-xs font-semibold tabular-nums">
+                        {sim.code}
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono tabular-nums ${
+                          isBooked ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        {isBooked ? firstName || 'Booked' : `Free · ₹${sim.pricePerHour}/hr`}
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold truncate w-full">
+                      {sim.label}
+                    </p>
+                    <p
+                      className={`text-[10px] truncate w-full ${
+                        isBooked ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                      }`}
+                    >
+                      {sim.specPrimary}
+                      {sim.specSecondary ? ` · ${sim.specSecondary}` : ''}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* VR Rigs (independent per rig) */}
+        {hasVrRigs && vrRigStations.length > 0 && (
+          <div className="pt-5 border-t border-[#E5E7EB] space-y-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#111827] inline-flex items-center gap-2">
+                <Glasses className="w-4 h-4" />
+                <span>
+                  VR Rigs ({vrRigStations.length}{' '}
+                  {vrRigStations.length === 1 ? 'Rig' : 'Rigs'})
+                </span>
+              </h3>
+              <span className="text-xs text-[#6B7280]">
+                Independent headset, play space &amp; hourly rates
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+              {vrRigStations.map((vr) => {
+                const booking = seatBookingMap.get(vr.code);
+                const isBooked = Boolean(booking);
+                const isInspected = inspectedSeatCode === vr.code;
+                const firstName = booking?.gamerName.split(' ')[0] || '';
+
+                return (
+                  <button
+                    key={vr.code}
+                    type="button"
+                    onClick={() =>
+                      setInspectedSeatCode((curr) =>
+                        curr === vr.code ? null : vr.code
+                      )
+                    }
+                    className={`min-h-[74px] px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-1 ${
+                      isBooked
+                        ? isInspected
+                          ? 'bg-[#111827] text-white border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                          : 'bg-[#111827] text-white border-[#111827] hover:bg-[#1F2937]'
+                        : isInspected
+                          ? 'bg-white text-[#111827] border-[#111827] ring-2 ring-[#111827] ring-offset-2'
+                          : 'bg-white text-[#111827] border-[#E5E7EB] hover:border-[#111827]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="font-mono text-xs font-semibold tabular-nums">
+                        {vr.code}
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono tabular-nums ${
+                          isBooked ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        {isBooked ? firstName || 'Booked' : `Free · ₹${vr.pricePerHour}/hr`}
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold truncate w-full">
+                      {vr.label}
+                    </p>
+                    <p
+                      className={`text-[10px] truncate w-full ${
+                        isBooked ? 'text-[#D1D5DB]' : 'text-[#6B7280]'
+                      }`}
+                    >
+                      {vr.specPrimary}
+                      {vr.specSecondary ? ` · ${vr.specSecondary}` : ''}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         )}
       </div>
 
@@ -566,8 +672,14 @@ export function AdminSeatMapView({
                   {inspectedSeatCode} — Available
                 </p>
                 <p className="text-xs text-[#6B7280] mt-0.5">
-                  {inspectedStationMeta?.label || 'Station'} · Open for{' '}
-                  {selectedDate} at {selectedTimeSlot}
+                  {inspectedStationMeta?.label || 'Station'}
+                  {inspectedStationMeta?.specPrimary
+                    ? ` · ${inspectedStationMeta.specPrimary}`
+                    : ''}
+                  {inspectedStationMeta?.specSecondary
+                    ? ` · ${inspectedStationMeta.specSecondary}`
+                    : ''}{' '}
+                  · Open for {selectedDate} at {selectedTimeSlot}
                 </p>
               </div>
               {inspectedStationMeta && (

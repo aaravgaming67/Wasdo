@@ -62,7 +62,7 @@ service cloud.firestore {
         specs.cpu is string && specs.cpu.size() >= 1 && specs.cpu.size() <= 120 &&
         specs.ram is string && specs.ram.size() >= 1 && specs.ram.size() <= 60 &&
         specs.monitorHz is number && specs.monitorHz >= 60 && specs.monitorHz <= 1000 &&
-        specs.pcCount is number && specs.pcCount >= 1 && specs.pcCount <= 500 &&
+        specs.pcCount is number && specs.pcCount >= 0 && specs.pcCount <= 500 &&
         (!('monitorDetails' in specs) || (specs.monitorDetails is string && specs.monitorDetails.size() <= 120));
     }
 
@@ -76,6 +76,70 @@ service cloud.firestore {
         payout.upiId.matches('^[a-zA-Z0-9._\\-]{2,64}@[a-zA-Z0-9]{2,32}$');
     }
 
+    function isValidConsoleOption(c) {
+      return c is map &&
+        c.keys().hasAll(['id', 'name', 'pricePerHour', 'count']) &&
+        c.keys().hasOnly([
+          'id', 'name', 'pricePerHour', 'extraPlayerPricePerHour',
+          'maxPlayersPerConsole', 'count'
+        ]) &&
+        c.id is string && c.id.size() >= 1 && c.id.size() <= 80 &&
+        c.name is string && c.name.size() >= 1 && c.name.size() <= 80 &&
+        c.pricePerHour is number && c.pricePerHour >= 1 && c.pricePerHour <= 50000 &&
+        (!('extraPlayerPricePerHour' in c) || (c.extraPlayerPricePerHour is number && c.extraPlayerPricePerHour >= 0 && c.extraPlayerPricePerHour <= 10000)) &&
+        (!('maxPlayersPerConsole' in c) || (c.maxPlayersPerConsole is number && c.maxPlayersPerConsole >= 1 && c.maxPlayersPerConsole <= 8)) &&
+        c.count is number && c.count >= 1 && c.count <= 50;
+    }
+
+    function isValidRacingSimOption(s) {
+      return s is map &&
+        s.keys().hasAll(['id', 'name', 'wheelbaseSpec', 'motionAndDisplay', 'pricePerHour', 'count']) &&
+        s.keys().hasOnly(['id', 'name', 'wheelbaseSpec', 'motionAndDisplay', 'pricePerHour', 'count']) &&
+        s.id is string && s.id.size() >= 1 && s.id.size() <= 80 &&
+        s.name is string && s.name.size() >= 1 && s.name.size() <= 80 &&
+        s.wheelbaseSpec is string && s.wheelbaseSpec.size() >= 1 && s.wheelbaseSpec.size() <= 120 &&
+        s.motionAndDisplay is string && s.motionAndDisplay.size() >= 1 && s.motionAndDisplay.size() <= 120 &&
+        s.pricePerHour is number && s.pricePerHour >= 1 && s.pricePerHour <= 50000 &&
+        s.count is number && s.count >= 1 && s.count <= 50;
+    }
+
+    function isValidVrRigOption(v) {
+      return v is map &&
+        v.keys().hasAll(['id', 'name', 'headsetSpec', 'playSpace', 'pricePerHour', 'count']) &&
+        v.keys().hasOnly(['id', 'name', 'headsetSpec', 'playSpace', 'pricePerHour', 'count']) &&
+        v.id is string && v.id.size() >= 1 && v.id.size() <= 80 &&
+        v.name is string && v.name.size() >= 1 && v.name.size() <= 80 &&
+        v.headsetSpec is string && v.headsetSpec.size() >= 1 && v.headsetSpec.size() <= 120 &&
+        v.playSpace is string && v.playSpace.size() >= 1 && v.playSpace.size() <= 120 &&
+        v.pricePerHour is number && v.pricePerHour >= 1 && v.pricePerHour <= 50000 &&
+        v.count is number && v.count >= 1 && v.count <= 50;
+    }
+
+    function isValidSnackItem(s) {
+      return s is map &&
+        s.keys().hasAll(['id', 'name', 'category', 'price']) &&
+        s.keys().hasOnly([
+          'id', 'name', 'category', 'price', 'description', 'imageUrl', 'inStock'
+        ]) &&
+        s.id is string && s.id.size() >= 1 && s.id.size() <= 80 &&
+        s.name is string && s.name.size() >= 1 && s.name.size() <= 80 &&
+        s.category in ['Drink', 'Snack', 'Meal'] &&
+        s.price is number && s.price >= 1 && s.price <= 20000 &&
+        (!('description' in s) || (s.description is string && s.description.size() <= 160)) &&
+        (!('imageUrl' in s) || (s.imageUrl is string && s.imageUrl.size() <= 200000)) &&
+        (!('inStock' in s) || s.inStock is bool);
+    }
+
+    function isValidBookingSnackItem(s) {
+      return s is map &&
+        s.keys().hasAll(['snackId', 'name', 'price', 'quantity']) &&
+        s.keys().hasOnly(['snackId', 'name', 'price', 'quantity']) &&
+        s.snackId is string && s.snackId.size() >= 1 && s.snackId.size() <= 80 &&
+        s.name is string && s.name.size() >= 1 && s.name.size() <= 80 &&
+        s.price is number && s.price >= 0 && s.price <= 20000 &&
+        s.quantity is number && s.quantity >= 1 && s.quantity <= 100;
+    }
+
     function isValidCafe(data) {
       return data.keys().hasAll([
           'id', 'name', 'city', 'area', 'address', 'openHours', 'hourlyPcPrice',
@@ -84,7 +148,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'name', 'city', 'area', 'address', 'openHours', 'description',
-          'hourlyPcPrice', 'pcSpecs', 'hasConsoles', 'consoles', 'snacks',
+          'hasPcs', 'hourlyPcPrice', 'pcSpecs', 'hasConsoles', 'consoles',
+          'hasRacingSims', 'racingSims', 'hasVrRigs', 'vrRigs', 'snacks',
           'payoutDetails', 'imageUrl', 'galleryImages', 'specsProofImageUrl',
           'specsVerified', 'ownerId', 'isListed', 'createdAt', 'updatedAt'
         ]) &&
@@ -95,16 +160,28 @@ service cloud.firestore {
         data.address is string && data.address.size() >= 1 && data.address.size() <= 240 &&
         data.openHours is string && data.openHours.size() >= 1 && data.openHours.size() <= 80 &&
         (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        (!('hasPcs' in data) || data.hasPcs is bool) &&
         data.hourlyPcPrice is number && data.hourlyPcPrice >= 1 && data.hourlyPcPrice <= 50000 &&
         isValidPcSpecs(data.pcSpecs) &&
+        ((!('hasPcs' in data) || data.hasPcs == true) ? data.pcSpecs.pcCount >= 1 : data.pcSpecs.pcCount >= 0) &&
         data.hasConsoles is bool &&
-        data.consoles is list && data.consoles.size() <= 20 &&
-        (data.consoles.size() == 0 || data.consoles[0] is map) &&
+        data.consoles is list && data.consoles.size() <= 50 &&
+        (data.consoles.size() == 0 || isValidConsoleOption(data.consoles[0])) &&
+        (!('hasRacingSims' in data) || data.hasRacingSims is bool) &&
+        (!('racingSims' in data) || (data.racingSims is list && data.racingSims.size() <= 50 && (data.racingSims.size() == 0 || isValidRacingSimOption(data.racingSims[0])))) &&
+        (!('hasVrRigs' in data) || data.hasVrRigs is bool) &&
+        (!('vrRigs' in data) || (data.vrRigs is list && data.vrRigs.size() <= 50 && (data.vrRigs.size() == 0 || isValidVrRigOption(data.vrRigs[0])))) &&
+        (
+          (!('hasPcs' in data) || data.hasPcs == true) ||
+          (data.hasConsoles == true && data.consoles.size() > 0) ||
+          ('hasRacingSims' in data && data.hasRacingSims == true && 'racingSims' in data && data.racingSims.size() > 0) ||
+          ('hasVrRigs' in data && data.hasVrRigs == true && 'vrRigs' in data && data.vrRigs.size() > 0)
+        ) &&
         data.snacks is list && data.snacks.size() <= 60 &&
-        (data.snacks.size() == 0 || data.snacks[0] is map) &&
+        (data.snacks.size() == 0 || isValidSnackItem(data.snacks[0])) &&
         isValidPayoutDetails(data.payoutDetails) &&
         (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 250000)) &&
-        (!('galleryImages' in data) || (data.galleryImages is list && data.galleryImages.size() <= 6 && (data.galleryImages.size() == 0 || data.galleryImages[0] is string))) &&
+        (!('galleryImages' in data) || (data.galleryImages is list && data.galleryImages.size() <= 6 && (data.galleryImages.size() == 0 || (data.galleryImages[0] is string && data.galleryImages[0].size() >= 1 && data.galleryImages[0].size() <= 150000)))) &&
         (!('specsProofImageUrl' in data) || (data.specsProofImageUrl is string && data.specsProofImageUrl.size() <= 250000)) &&
         (!('specsVerified' in data) || data.specsVerified is bool) &&
         isValidId(data.ownerId) &&
@@ -144,7 +221,7 @@ service cloud.firestore {
         isValidId(data.gamerId) &&
         data.gamerName is string && data.gamerName.size() >= 1 && data.gamerName.size() <= 120 &&
         data.gamerPhone is string && data.gamerPhone.size() >= 1 && data.gamerPhone.size() <= 24 &&
-        data.stationType in ['pc', 'console', 'mixed'] &&
+        data.stationType in ['pc', 'console', 'racing_sim', 'vr', 'mixed'] &&
         data.stationLabel is string && data.stationLabel.size() >= 1 && data.stationLabel.size() <= 120 &&
         data.seatAssigned is string && data.seatAssigned.size() >= 1 && data.seatAssigned.size() <= 240 &&
         data.selectedSeats is list && data.selectedSeats.size() >= 1 && data.selectedSeats.size() <= 20 &&
@@ -154,9 +231,9 @@ service cloud.firestore {
         data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
         data.timeSlot is string && data.timeSlot.size() >= 3 && data.timeSlot.size() <= 32 &&
         data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 24 &&
-        data.stationSubtotal is number && data.stationSubtotal >= 0 && data.stationSubtotal <= 500000 &&
+        data.stationSubtotal is number && data.stationSubtotal >= 0 && data.stationSubtotal <= 1000000 &&
         data.snacks is list && data.snacks.size() <= 30 &&
-        (data.snacks.size() == 0 || data.snacks[0] is map) &&
+        (data.snacks.size() == 0 || isValidBookingSnackItem(data.snacks[0])) &&
         data.snacksSubtotal is number && data.snacksSubtotal >= 0 && data.snacksSubtotal <= 500000 &&
         (!('loyaltyRewardSnackId' in data) || (data.loyaltyRewardSnackId is string && data.loyaltyRewardSnackId.size() <= 128)) &&
         (!('loyaltyRewardSnackName' in data) || (data.loyaltyRewardSnackName is string && data.loyaltyRewardSnackName.size() <= 120)) &&
@@ -367,7 +444,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'city', 'area', 'address', 'openHours', 'description',
-          'hourlyPcPrice', 'pcSpecs', 'hasConsoles', 'consoles', 'snacks',
+          'hasPcs', 'hourlyPcPrice', 'pcSpecs', 'hasConsoles', 'consoles',
+          'hasRacingSims', 'racingSims', 'hasVrRigs', 'vrRigs', 'snacks',
           'payoutDetails', 'imageUrl', 'galleryImages', 'specsProofImageUrl',
           'specsVerified', 'isListed', 'updatedAt'
         ]);

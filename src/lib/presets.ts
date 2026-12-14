@@ -124,6 +124,84 @@ export const MONITOR_HZ_PRESETS = [
   600,
 ] as const;
 
+export const SIM_WHEELBASE_PRESETS = [
+  'Simucube 2 Pro Direct Drive (25Nm) + Load Cell Pedals',
+  'Fanatec Podium DD1/DD2 (20–25Nm) + ClubSport Pedals',
+  'Moza R12 / R16 Direct Drive + CRP Hydraulic Pedals',
+  'Moza R9 / Fanatec CSL DD (8–9Nm) + Load Cell Pedals',
+  'Moza R5 / Thrustmaster T818 Direct Drive',
+  'Thrustmaster T300 RS GT / T-GT II',
+  'Logitech G29 / G923 / G Pro DD Wheel + Shifter',
+] as const;
+
+export const SIM_DISPLAY_MOTION_PRESETS = [
+  '4DOF Full Motion + Triple 144Hz Monitors',
+  '3DOF Motion Platform + 49" Ultrawide Curved',
+  '2DOF Motion + Triple 32" 165Hz Wraparound',
+  'Static Aluminum Profile Cockpit + Triple 144Hz',
+  'Static Cockpit + 49" Curved Ultrawide Display',
+  'Static GT/F1 Cockpit + VR Ready (4K 120Hz TV)',
+] as const;
+
+export const QUICK_RACING_SIM_TEMPLATES = [
+  {
+    name: 'Pro F1 Motion Sim',
+    wheelbaseSpec: 'Simucube 2 Pro Direct Drive (25Nm) + Load Cell Pedals',
+    motionAndDisplay: '3DOF Motion Platform + 49" Ultrawide Curved',
+    pricePerHour: '450',
+  },
+  {
+    name: 'GT Direct Drive Rig',
+    wheelbaseSpec: 'Moza R9 / Fanatec CSL DD (8–9Nm) + Load Cell Pedals',
+    motionAndDisplay: 'Static Aluminum Profile Cockpit + Triple 144Hz',
+    pricePerHour: '300',
+  },
+  {
+    name: 'Entry Drift & Rally Sim',
+    wheelbaseSpec: 'Logitech G29 / G923 / G Pro DD Wheel + Shifter',
+    motionAndDisplay: 'Static Cockpit + 49" Curved Ultrawide Display',
+    pricePerHour: '200',
+  },
+] as const;
+
+export const VR_HEADSET_PRESETS = [
+  'Meta Quest 3 (Wireless PCVR + Standalone)',
+  'Meta Quest 3S / Quest 2 (Wireless PCVR)',
+  'Valve Index (144Hz Base Station Tracked)',
+  'PlayStation VR2 (4K OLED HDR + Sense)',
+  'HTC Vive Pro 2 / Vive XR Elite',
+  'Bigscreen Beyond / Pimax Crystal Light',
+] as const;
+
+export const VR_PLAYSPACE_PRESETS = [
+  'Free-Roam Wireless Arena (4m × 4m)',
+  'Roomscale Tracked Bay (3m × 3m)',
+  'Seated / Standing Pod (2m × 2m)',
+  'VR Omni-Treadmill + Haptic Vest',
+  'Mixed-Reality / Co-Op Duo Bay',
+] as const;
+
+export const QUICK_VR_RIG_TEMPLATES = [
+  {
+    name: 'Quest 3 Free-Roam Pod',
+    headsetSpec: 'Meta Quest 3 (Wireless PCVR + Standalone)',
+    playSpace: 'Free-Roam Wireless Arena (4m × 4m)',
+    pricePerHour: '350',
+  },
+  {
+    name: 'Valve Index PCVR Bay',
+    headsetSpec: 'Valve Index (144Hz Base Station Tracked)',
+    playSpace: 'Roomscale Tracked Bay (3m × 3m)',
+    pricePerHour: '400',
+  },
+  {
+    name: 'PS VR2 Console Bay',
+    headsetSpec: 'PlayStation VR2 (4K OLED HDR + Sense)',
+    playSpace: 'Seated / Standing Pod (2m × 2m)',
+    pricePerHour: '300',
+  },
+] as const;
+
 export const MAX_GALLERY_PHOTOS = 6;
 
 export function isStandardIndianCity(city: string): boolean {

@@ -7,6 +7,7 @@ import {
   Plus,
   ShieldCheck,
   Smartphone,
+  Split,
   Trash2,
   Upload,
   X,
@@ -16,8 +17,10 @@ import type {
   CafePayoutDetails,
   ConsoleOption,
   OwnerSession,
+  RacingSimOption,
   SnackCategory,
   SnackItem,
+  VrRigOption,
 } from '../types/wasdo';
 import { readUploadedImage } from '../lib/imageUpload';
 import {
@@ -32,7 +35,13 @@ import {
   INDIAN_CITIES,
   MAX_GALLERY_PHOTOS,
   MONITOR_HZ_PRESETS,
+  QUICK_RACING_SIM_TEMPLATES,
+  QUICK_VR_RIG_TEMPLATES,
   RAM_PRESETS,
+  SIM_DISPLAY_MOTION_PRESETS,
+  SIM_WHEELBASE_PRESETS,
+  VR_HEADSET_PRESETS,
+  VR_PLAYSPACE_PRESETS,
 } from '../lib/presets';
 
 interface CafeOnboardingWizardProps {
@@ -51,6 +60,24 @@ interface ConsoleDraft {
   count: string;
 }
 
+interface RacingSimDraft {
+  id: string;
+  name: string;
+  wheelbaseSpec: string;
+  motionAndDisplay: string;
+  pricePerHour: string;
+  count: string;
+}
+
+interface VrRigDraft {
+  id: string;
+  name: string;
+  headsetSpec: string;
+  playSpace: string;
+  pricePerHour: string;
+  count: string;
+}
+
 interface SnackDraft {
   id: string;
   name: string;
@@ -60,8 +87,8 @@ interface SnackDraft {
 
 const STEPS = [
   'Basics',
-  'PC Specs',
-  'Consoles',
+  'PC Zone',
+  'Consoles, Sims & VR',
   'Cafe UPI',
   'Snacks',
 ];
@@ -112,7 +139,8 @@ export function CafeOnboardingWizard({
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
 
-  // Step 2: Anti-Clickbait Standardized PC Specs + Proof Photo
+  // Step 2: Independent PC Zone Toggle + Anti-Clickbait Standardized PC Specs
+  const [hasPcs, setHasPcs] = useState(true);
   const [gpu, setGpu] = useState<string>('RTX 4060');
   const [cpu, setCpu] = useState<string>('Intel Core i7 (13th/14th Gen)');
   const [ram, setRam] = useState<string>('32 GB DDR5');
@@ -121,7 +149,7 @@ export function CafeOnboardingWizard({
   const [pcCount, setPcCount] = useState('16');
   const [specsProofImageUrl, setSpecsProofImageUrl] = useState('');
 
-  // Step 3: Consoles with explicit Opt-Out toggle
+  // Step 3: Independent Consoles, Racing Sims & VR Rigs
   const [optOutConsoles, setOptOutConsoles] = useState(false);
   const [consoles, setConsoles] = useState<ConsoleDraft[]>([
     {
@@ -133,6 +161,10 @@ export function CafeOnboardingWizard({
       count: '2',
     },
   ]);
+  const [hasRacingSims, setHasRacingSims] = useState(false);
+  const [racingSims, setRacingSims] = useState<RacingSimDraft[]>([]);
+  const [hasVrRigs, setHasVrRigs] = useState(false);
+  const [vrRigs, setVrRigs] = useState<VrRigDraft[]>([]);
 
   // Step 4: Mandatory Cafe UPI Setup (VPA + Payee Name)
   const [accountHolderName, setAccountHolderName] = useState(owner.name || '');
@@ -253,6 +285,121 @@ export function CafeOnboardingWizard({
     setConsoles((prev) => prev.filter((row) => row.id !== id));
   };
 
+  const splitConsoleRow = (id: string) => {
+    setConsoles((prev) =>
+      prev.flatMap((row) => {
+        if (row.id !== id) return [row];
+        const qty = Math.max(1, Math.min(20, Math.round(Number(row.count) || 1)));
+        if (qty <= 1) return [row];
+        const baseName = row.name.trim() || 'Console';
+        return Array.from({ length: qty }, (_, idx) => ({
+          ...row,
+          id: `${row.id}-unit-${idx + 1}-${Date.now()}`,
+          name: `${baseName} #${idx + 1}`,
+          count: '1',
+        }));
+      })
+    );
+  };
+
+  const addRacingSimRow = (preset?: {
+    name: string;
+    wheelbaseSpec: string;
+    motionAndDisplay: string;
+    pricePerHour: string;
+  }) => {
+    setHasRacingSims(true);
+    setRacingSims((prev) => [
+      ...prev,
+      {
+        id: `sim-draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: preset?.name || `Racing Sim #${prev.length + 1}`,
+        wheelbaseSpec: preset?.wheelbaseSpec || SIM_WHEELBASE_PRESETS[3],
+        motionAndDisplay: preset?.motionAndDisplay || SIM_DISPLAY_MOTION_PRESETS[3],
+        pricePerHour: preset?.pricePerHour || '300',
+        count: '1',
+      },
+    ]);
+    setError('');
+  };
+
+  const updateRacingSimRow = (
+    id: string,
+    field: keyof RacingSimDraft,
+    value: string
+  ) => {
+    setRacingSims((prev) =>
+      prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
+    );
+    if (error) setError('');
+  };
+
+  const splitRacingSimRow = (id: string) => {
+    setRacingSims((prev) =>
+      prev.flatMap((row) => {
+        if (row.id !== id) return [row];
+        const qty = Math.max(1, Math.min(20, Math.round(Number(row.count) || 1)));
+        if (qty <= 1) return [row];
+        const baseName = row.name.trim() || 'Racing Sim';
+        return Array.from({ length: qty }, (_, idx) => ({
+          ...row,
+          id: `${row.id}-unit-${idx + 1}-${Date.now()}`,
+          name: `${baseName} #${idx + 1}`,
+          count: '1',
+        }));
+      })
+    );
+  };
+
+  const addVrRigRow = (preset?: {
+    name: string;
+    headsetSpec: string;
+    playSpace: string;
+    pricePerHour: string;
+  }) => {
+    setHasVrRigs(true);
+    setVrRigs((prev) => [
+      ...prev,
+      {
+        id: `vr-draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: preset?.name || `VR Rig #${prev.length + 1}`,
+        headsetSpec: preset?.headsetSpec || VR_HEADSET_PRESETS[0],
+        playSpace: preset?.playSpace || VR_PLAYSPACE_PRESETS[0],
+        pricePerHour: preset?.pricePerHour || '350',
+        count: '1',
+      },
+    ]);
+    setError('');
+  };
+
+  const updateVrRigRow = (
+    id: string,
+    field: keyof VrRigDraft,
+    value: string
+  ) => {
+    setVrRigs((prev) =>
+      prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
+    );
+    if (error) setError('');
+  };
+
+  const splitVrRigRow = (id: string) => {
+    setVrRigs((prev) =>
+      prev.flatMap((row) => {
+        if (row.id !== id) return [row];
+        const qty = Math.max(1, Math.min(20, Math.round(Number(row.count) || 1)));
+        if (qty <= 1) return [row];
+        const baseName = row.name.trim() || 'VR Rig';
+        return Array.from({ length: qty }, (_, idx) => ({
+          ...row,
+          id: `${row.id}-unit-${idx + 1}-${Date.now()}`,
+          name: `${baseName} #${idx + 1}`,
+          count: '1',
+        }));
+      })
+    );
+  };
+
   const handleAddSnack = () => {
     const trimmed = snackName.trim();
     const numericPrice = Number(snackPrice);
@@ -294,11 +441,6 @@ export function CafeOnboardingWizard({
         setError('Please select a city (or enter one) and enter your area/locality.');
         return false;
       }
-      const price = Number(hourlyPcPrice);
-      if (!Number.isFinite(price) || price <= 0) {
-        setError('Please enter a valid hourly PC price in ₹.');
-        return false;
-      }
       if (!coverImageUrl) {
         setError('Main Cover Photo is required before continuing.');
         return false;
@@ -307,6 +449,12 @@ export function CafeOnboardingWizard({
     }
 
     if (step === 1) {
+      if (!hasPcs) return true;
+      const price = Number(hourlyPcPrice);
+      if (!Number.isFinite(price) || price <= 0) {
+        setError('Please enter a valid hourly PC price in ₹.');
+        return false;
+      }
       if (!gpu.trim() || !cpu.trim() || !ram.trim()) {
         setError('Please select GPU, CPU, and RAM presets.');
         return false;
@@ -323,7 +471,7 @@ export function CafeOnboardingWizard({
       }
       if (!specsProofImageUrl) {
         setError(
-          'Specs Verification Photo / Screenshot (rig setup or Task Manager / DxDiag) is required.'
+          'Specs Verification Photo / Screenshot (rig setup or Task Manager / DxDiag) is required when PCs are enabled.'
         );
         return false;
       }
@@ -331,37 +479,104 @@ export function CafeOnboardingWizard({
     }
 
     if (step === 2) {
-      if (optOutConsoles) return true;
-      if (consoles.length === 0) {
-        setError('Add at least one console, or toggle "No consoles (Opt out)" to skip.');
+      const activeConsoles = !optOutConsoles;
+      const activeSims = hasRacingSims;
+      const activeVr = hasVrRigs;
+
+      if (!hasPcs && !activeConsoles && !activeSims && !activeVr) {
+        setError(
+          'Enable at least one station type (Gaming PCs, Consoles, Racing Sims, or VR Rigs) before continuing.'
+        );
         return false;
       }
-      for (const row of consoles) {
-        if (!row.name.trim()) {
-          setError('Every console must have a name (e.g. PS5, Xbox Series X), or opt out above.');
+
+      if (activeConsoles) {
+        if (consoles.length === 0) {
+          setError('Add at least one console, or opt out of Consoles above.');
           return false;
         }
-        const price = Number(row.pricePerHour);
-        if (!Number.isFinite(price) || price <= 0) {
-          setError(`Enter a valid 1-player base hourly price in ₹ for ${row.name.trim()}.`);
-          return false;
-        }
-        const extraPrice = Number(row.extraPlayerPricePerHour || '0');
-        if (!Number.isFinite(extraPrice) || extraPrice < 0) {
-          setError(`Extra player / controller rate for ${row.name.trim()} must be ₹0 or more.`);
-          return false;
-        }
-        const maxPlayers = Number(row.maxPlayersPerConsole || '4');
-        if (!Number.isFinite(maxPlayers) || maxPlayers < 1 || maxPlayers > 8) {
-          setError(`Max players per console for ${row.name.trim()} must be between 1 and 8.`);
-          return false;
-        }
-        const count = Number(row.count);
-        if (!Number.isFinite(count) || count < 1) {
-          setError(`Enter the number of units for ${row.name.trim()}.`);
-          return false;
+        for (const row of consoles) {
+          if (!row.name.trim()) {
+            setError('Every console must have a name (e.g. PS5, Xbox Series X).');
+            return false;
+          }
+          const price = Number(row.pricePerHour);
+          if (!Number.isFinite(price) || price <= 0) {
+            setError(`Enter a valid 1-player base hourly price in ₹ for ${row.name.trim()}.`);
+            return false;
+          }
+          const extraPrice = Number(row.extraPlayerPricePerHour || '0');
+          if (!Number.isFinite(extraPrice) || extraPrice < 0) {
+            setError(`Extra player / controller rate for ${row.name.trim()} must be ₹0 or more.`);
+            return false;
+          }
+          const maxPlayers = Number(row.maxPlayersPerConsole || '4');
+          if (!Number.isFinite(maxPlayers) || maxPlayers < 1 || maxPlayers > 8) {
+            setError(`Max players per console for ${row.name.trim()} must be between 1 and 8.`);
+            return false;
+          }
+          const count = Number(row.count);
+          if (!Number.isFinite(count) || count < 1) {
+            setError(`Enter the number of units for ${row.name.trim()}.`);
+            return false;
+          }
         }
       }
+
+      if (activeSims) {
+        if (racingSims.length === 0) {
+          setError('Add at least one Racing Sim rig, or turn Racing Sims off.');
+          return false;
+        }
+        for (const sim of racingSims) {
+          if (!sim.name.trim()) {
+            setError('Every Racing Sim must have an independent rig name.');
+            return false;
+          }
+          if (!sim.wheelbaseSpec.trim() || !sim.motionAndDisplay.trim()) {
+            setError(`Specify wheelbase and motion/display specs for ${sim.name.trim()}.`);
+            return false;
+          }
+          const rate = Number(sim.pricePerHour);
+          if (!Number.isFinite(rate) || rate <= 0) {
+            setError(`Enter a valid hourly rate in ₹ for ${sim.name.trim()}.`);
+            return false;
+          }
+          const cnt = Number(sim.count);
+          if (!Number.isFinite(cnt) || cnt < 1) {
+            setError(`Enter at least 1 unit for ${sim.name.trim()}.`);
+            return false;
+          }
+        }
+      }
+
+      if (activeVr) {
+        if (vrRigs.length === 0) {
+          setError('Add at least one VR Rig, or turn VR Rigs off.');
+          return false;
+        }
+        for (const vr of vrRigs) {
+          if (!vr.name.trim()) {
+            setError('Every VR Rig must have an independent rig name.');
+            return false;
+          }
+          if (!vr.headsetSpec.trim() || !vr.playSpace.trim()) {
+            setError(`Specify headset and play space details for ${vr.name.trim()}.`);
+            return false;
+          }
+          const rate = Number(vr.pricePerHour);
+          if (!Number.isFinite(rate) || rate <= 0) {
+            setError(`Enter a valid hourly rate in ₹ for ${vr.name.trim()}.`);
+            return false;
+          }
+          const cnt = Number(vr.count);
+          if (!Number.isFinite(cnt) || cnt < 1) {
+            setError(`Enter at least 1 unit for ${vr.name.trim()}.`);
+            return false;
+          }
+        }
+      }
+
       return true;
     }
 
@@ -397,8 +612,8 @@ export function CafeOnboardingWizard({
       setError('Main Cover Photo is required before publishing your cafe.');
       return;
     }
-    if (!specsProofImageUrl) {
-      setError('Specs Verification Photo / Screenshot is required before publishing.');
+    if (hasPcs && !specsProofImageUrl) {
+      setError('Specs Verification Photo / Screenshot is required when PC Zone is active.');
       return;
     }
     if (!validateCurrentStep()) return;
@@ -420,6 +635,28 @@ export function CafeOnboardingWizard({
             ),
             count: Math.round(Number(c.count)),
           }));
+
+      const normalizedSims: RacingSimOption[] = hasRacingSims
+        ? racingSims.map((s, idx) => ({
+            id: `sim-${Date.now()}-${idx}`,
+            name: s.name.trim(),
+            wheelbaseSpec: s.wheelbaseSpec.trim(),
+            motionAndDisplay: s.motionAndDisplay.trim(),
+            pricePerHour: Math.round(Number(s.pricePerHour)),
+            count: Math.max(1, Math.round(Number(s.count) || 1)),
+          }))
+        : [];
+
+      const normalizedVrRigs: VrRigOption[] = hasVrRigs
+        ? vrRigs.map((v, idx) => ({
+            id: `vr-${Date.now()}-${idx}`,
+            name: v.name.trim(),
+            headsetSpec: v.headsetSpec.trim(),
+            playSpace: v.playSpace.trim(),
+            pricePerHour: Math.round(Number(v.pricePerHour)),
+            count: Math.max(1, Math.round(Number(v.count) || 1)),
+          }))
+        : [];
 
       const normalizedSnacks: SnackItem[] = snacks.map((s) => ({
         id: s.id,
@@ -452,6 +689,10 @@ export function CafeOnboardingWizard({
         upiId: cafeUpiId.trim(),
       };
 
+      const safePcPrice = hasPcs
+        ? Math.max(1, Math.round(Number(hourlyPcPrice) || 100))
+        : 100;
+
       const newCafe: Cafe = {
         id: `cafe-${Date.now()}`,
         name: name.trim(),
@@ -459,22 +700,27 @@ export function CafeOnboardingWizard({
         area: area.trim(),
         address: address.trim() || `${area.trim()}, ${resolvedCity}`,
         openHours: openHours.trim() || '10:00 AM – 11:00 PM',
-        hourlyPcPrice: Math.round(Number(hourlyPcPrice)),
+        hasPcs,
+        hourlyPcPrice: safePcPrice,
         pcSpecs: {
-          gpu: gpu.trim(),
-          cpu: cpu.trim(),
-          ram: ram.trim(),
-          monitorHz: Math.round(Number(monitorHz)),
-          monitorDetails: monitorDetails.trim() || undefined,
-          pcCount: Math.round(Number(pcCount)),
+          gpu: hasPcs ? gpu.trim() : 'N/A (No PC Zone)',
+          cpu: hasPcs ? cpu.trim() : 'N/A (No PC Zone)',
+          ram: hasPcs ? ram.trim() : 'N/A',
+          monitorHz: hasPcs ? Math.round(Number(monitorHz)) : 144,
+          monitorDetails: hasPcs ? monitorDetails.trim() || undefined : undefined,
+          pcCount: hasPcs ? Math.max(1, Math.round(Number(pcCount) || 1)) : 0,
         },
         hasConsoles: !optOutConsoles && normalizedConsoles.length > 0,
         consoles: normalizedConsoles,
+        hasRacingSims: hasRacingSims && normalizedSims.length > 0,
+        racingSims: normalizedSims,
+        hasVrRigs: hasVrRigs && normalizedVrRigs.length > 0,
+        vrRigs: normalizedVrRigs,
         snacks: normalizedSnacks,
         payoutDetails,
         imageUrl: coverImageUrl,
         galleryImages,
-        specsProofImageUrl,
+        specsProofImageUrl: specsProofImageUrl || undefined,
         specsVerified: Boolean(specsProofImageUrl),
         ownerId: owner.uid,
         ownerEmail: owner.email,
@@ -560,10 +806,10 @@ export function CafeOnboardingWizard({
           <div className="space-y-4">
             <div>
               <h2 className="text-base font-semibold text-[#111827]">
-                Cafe identity &amp; hourly PC rate
+                Cafe identity &amp; location
               </h2>
               <p className="text-xs text-[#6B7280] mt-0.5">
-                These details appear directly on the gamer discovery feed.
+                These details appear directly on the gamer discovery feed. Configure PCs, Consoles, Racing Sims, or VR Rigs independently in the next steps.
               </p>
             </div>
 
@@ -640,39 +886,21 @@ export function CafeOnboardingWizard({
               </div>
             </div>
 
-            <div>
-              <label
-                htmlFor="onb-address"
-                className="block text-xs font-medium text-[#374151] mb-1"
-              >
-                Street Address
-              </label>
-              <input
-                id="onb-address"
-                type="text"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Building, Road, Landmark"
-                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-              />
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label
-                  htmlFor="onb-pc-price"
+                  htmlFor="onb-address"
                   className="block text-xs font-medium text-[#374151] mb-1"
                 >
-                  Hourly PC Price (₹/hr) *
+                  Street Address
                 </label>
                 <input
-                  id="onb-pc-price"
-                  type="number"
-                  min={10}
-                  value={hourlyPcPrice}
-                  onChange={(e) => setHourlyPcPrice(e.target.value)}
-                  placeholder="140"
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                  id="onb-address"
+                  type="text"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="Building, Road, Landmark"
+                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
                 />
               </div>
 
@@ -795,409 +1023,920 @@ export function CafeOnboardingWizard({
           </div>
         )}
 
-        {/* STEP 2: Anti-Clickbait Standardized PC Hardware Specs + Proof Photo */}
+        {/* STEP 2: Independent PC Zone Toggle + Anti-Clickbait Standardized PC Specs */}
         {step === 1 && (
           <div className="space-y-4">
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">
-                Verified PC hardware specifications
-              </h2>
-              <p className="text-xs text-[#6B7280] mt-0.5">
-                Choose standardized hardware tiers and upload a verification photo
-                to earn the Specs Verified badge.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label
-                  htmlFor="onb-gpu"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  Graphics Card (GPU) *
-                </label>
-                <select
-                  id="onb-gpu"
-                  value={gpu}
-                  onChange={(e) => setGpu(e.target.value)}
-                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                >
-                  {GPU_PRESETS.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="onb-cpu"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  Processor (CPU) *
-                </label>
-                <select
-                  id="onb-cpu"
-                  value={cpu}
-                  onChange={(e) => setCpu(e.target.value)}
-                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                >
-                  {CPU_PRESETS.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label
-                  htmlFor="onb-ram"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  RAM *
-                </label>
-                <select
-                  id="onb-ram"
-                  value={ram}
-                  onChange={(e) => setRam(e.target.value)}
-                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-                >
-                  {RAM_PRESETS.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="onb-hz"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  Monitor Refresh Rate *
-                </label>
-                <select
-                  id="onb-hz"
-                  value={monitorHz}
-                  onChange={(e) => setMonitorHz(e.target.value)}
-                  className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
-                >
-                  {MONITOR_HZ_PRESETS.map((hzPreset) => (
-                    <option key={hzPreset} value={String(hzPreset)}>
-                      {hzPreset}Hz
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="onb-pc-count"
-                  className="block text-xs font-medium text-[#374151] mb-1"
-                >
-                  Total PC Count *
-                </label>
-                <input
-                  id="onb-pc-count"
-                  type="number"
-                  min={1}
-                  value={pcCount}
-                  onChange={(e) => setPcCount(e.target.value)}
-                  placeholder="20"
-                  className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="onb-monitor-details"
-                className="block text-xs font-medium text-[#374151] mb-1"
-              >
-                Monitor Size / Panel (optional)
-              </label>
-              <input
-                id="onb-monitor-details"
-                type="text"
-                value={monitorDetails}
-                onChange={(e) => setMonitorDetails(e.target.value)}
-                placeholder='e.g. 27" QHD OLED or 24.5" Fast IPS'
-                className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
-              />
-            </div>
-
-            {/* Required Specs Verification Photo / Screenshot */}
-            <div className="pt-2 space-y-2 border-t border-[#E5E7EB]">
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                <div>
-                  <span className="text-xs font-medium text-[#374151] inline-flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#111827]" />
-                    <span>Specs Verification Photo / Screenshot *</span>
-                  </span>
-                  <p className="text-[11px] text-[#6B7280] mt-0.5">
-                    Upload a photo of your PC rig or a Task Manager / DxDiag screenshot.
-                  </p>
-                </div>
-                <label className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{specsProofImageUrl ? 'Replace Proof' : 'Upload Proof *'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleSpecsProofUpload}
-                    className="sr-only"
-                  />
-                </label>
-              </div>
-
-              {specsProofImageUrl ? (
-                <div className="relative rounded-xl overflow-hidden border border-[#E5E7EB] bg-white aspect-[16/9] max-h-48">
-                  <img
-                    src={specsProofImageUrl}
-                    alt="Specs verification proof"
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute bottom-2 left-2 px-2.5 py-1 rounded-md bg-white/95 border border-[#E5E7EB] text-[11px] font-semibold text-[#111827] inline-flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Specs Verified Preview</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSpecsProofImageUrl('')}
-                    aria-label="Remove specs verification photo"
-                    className="absolute top-2 right-2 w-8 h-8 rounded-lg bg-white/95 border border-[#E5E7EB] text-[#111827] hover:text-[#B91C1C] flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              ) : (
-                <div className="p-4 bg-white border border-dashed border-[#D1D5DB] rounded-xl text-xs text-[#6B7280]">
-                  Required — upload a Task Manager, DxDiag, or rig photo to unlock the public Specs Verified badge.
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* STEP 3: Consoles with Opt-Out Toggle */}
-        {step === 2 && (
-          <div className="space-y-5">
-            <div>
-              <h2 className="text-base font-semibold text-[#111827]">
-                Console stations
-              </h2>
-              <p className="text-xs text-[#6B7280] mt-0.5">
-                Add your consoles and hourly rates, or opt out if your cafe is
-                PC-only.
-              </p>
-            </div>
-
             <label className="flex items-center justify-between gap-4 p-4 bg-white border border-[#E5E7EB] rounded-xl cursor-pointer select-none">
               <div>
                 <p className="text-sm font-medium text-[#111827]">
-                  No consoles (Opt out)
+                  Gaming PC Zone Enabled
                 </p>
                 <p className="text-xs text-[#6B7280]">
-                  Skip console fields — list this cafe as a PC-only venue
+                  Turn off if your venue only offers Consoles, Racing Sims, or VR Rigs
                 </p>
               </div>
               <button
                 type="button"
                 role="switch"
-                aria-checked={optOutConsoles}
+                aria-checked={hasPcs}
                 onClick={() => {
-                  setOptOutConsoles((prev) => !prev);
+                  setHasPcs((prev) => !prev);
                   setError('');
                 }}
                 className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                  optOutConsoles ? 'bg-[#111827]' : 'bg-[#D1D5DB]'
+                  hasPcs ? 'bg-[#111827]' : 'bg-[#D1D5DB]'
                 }`}
               >
                 <span
                   className={`inline-block h-5 w-5 rounded-full bg-white transition-transform ${
-                    optOutConsoles ? 'translate-x-6' : 'translate-x-1'
+                    hasPcs ? 'translate-x-6' : 'translate-x-1'
                   }`}
                 />
               </button>
             </label>
 
-            {optOutConsoles ? (
+            {!hasPcs ? (
               <div className="p-4 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#4B5563]">
-                Console section opted out. Gamers browsing {name || 'your cafe'}{' '}
-                will only see your PC hardware specs and hourly PC pricing.
+                Gaming PC Zone disabled. Enable Consoles, Racing Sims, or VR Rigs independently in the next step.
               </div>
             ) : (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-[#6B7280]">Quick fill:</span>
-                  {QUICK_CONSOLES.map((preset) => (
-                    <button
-                      key={preset.name}
-                      type="button"
-                      onClick={() => addConsoleRow(preset)}
-                      className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+              <>
+                <div>
+                  <h2 className="text-base font-semibold text-[#111827]">
+                    Verified PC rate &amp; hardware specifications
+                  </h2>
+                  <p className="text-xs text-[#6B7280] mt-0.5">
+                    Choose standardized hardware tiers and upload a verification photo
+                    to earn the Specs Verified badge.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="onb-pc-price"
+                      className="block text-xs font-medium text-[#374151] mb-1"
                     >
-                      + {preset.name}
-                    </button>
-                  ))}
+                      Hourly PC Price (₹/hr) *
+                    </label>
+                    <input
+                      id="onb-pc-price"
+                      type="number"
+                      min={10}
+                      value={hourlyPcPrice}
+                      onChange={(e) => setHourlyPcPrice(e.target.value)}
+                      placeholder="140"
+                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="onb-pc-count"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Total PC Count *
+                    </label>
+                    <input
+                      id="onb-pc-count"
+                      type="number"
+                      min={1}
+                      value={pcCount}
+                      onChange={(e) => setPcCount(e.target.value)}
+                      placeholder="20"
+                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                    />
+                  </div>
                 </div>
 
-                <div className="space-y-3">
-                  {consoles.map((row, idx) => {
-                    const baseRate = Math.max(0, Math.round(Number(row.pricePerHour) || 0));
-                    const extraRate = Math.max(
-                      0,
-                      Math.round(Number(row.extraPlayerPricePerHour || '0') || 0)
-                    );
-                    const maxPlayers = Math.max(
-                      1,
-                      Math.min(8, Math.round(Number(row.maxPlayersPerConsole || '4') || 4))
-                    );
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="onb-gpu"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Graphics Card (GPU) *
+                    </label>
+                    <select
+                      id="onb-gpu"
+                      value={gpu}
+                      onChange={(e) => setGpu(e.target.value)}
+                      className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                    >
+                      {GPU_PRESETS.map((preset) => (
+                        <option key={preset} value={preset}>
+                          {preset}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                    return (
-                      <div
-                        key={row.id}
-                        className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-medium text-[#6B7280]">
-                            Console #{idx + 1}
-                          </span>
-                          {consoles.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => removeConsoleRow(row.id)}
-                              aria-label="Remove console"
-                              className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Remove</span>
-                            </button>
-                          )}
-                        </div>
+                  <div>
+                    <label
+                      htmlFor="onb-cpu"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Processor (CPU) *
+                    </label>
+                    <select
+                      id="onb-cpu"
+                      value={cpu}
+                      onChange={(e) => setCpu(e.target.value)}
+                      className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                    >
+                      {CPU_PRESETS.map((preset) => (
+                        <option key={preset} value={preset}>
+                          {preset}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                          <div className="sm:col-span-6">
-                            <label className="block text-xs text-[#6B7280] mb-1">
-                              Console Name *
-                            </label>
-                            <input
-                              type="text"
-                              value={row.name}
-                              onChange={(e) =>
-                                updateConsoleRow(row.id, 'name', e.target.value)
-                              }
-                              placeholder="e.g. PS5, Xbox Series X"
-                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-sm text-[#111827] focus:bg-white focus:border-[#111827]"
-                            />
-                          </div>
-                          <div className="sm:col-span-3">
-                            <label className="block text-xs text-[#6B7280] mb-1">
-                              1P Base (₹/hr) *
-                            </label>
-                            <input
-                              type="number"
-                              min={10}
-                              value={row.pricePerHour}
-                              onChange={(e) =>
-                                updateConsoleRow(row.id, 'pricePerHour', e.target.value)
-                              }
-                              placeholder="200"
-                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
-                            />
-                          </div>
-                          <div className="sm:col-span-3">
-                            <label className="block text-xs text-[#6B7280] mb-1">
-                              No. of Consoles *
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              value={row.count}
-                              onChange={(e) =>
-                                updateConsoleRow(row.id, 'count', e.target.value)
-                              }
-                              placeholder="2"
-                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
-                            />
-                          </div>
-                        </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label
+                      htmlFor="onb-ram"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      RAM *
+                    </label>
+                    <select
+                      id="onb-ram"
+                      value={ram}
+                      onChange={(e) => setRam(e.target.value)}
+                      className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                    >
+                      {RAM_PRESETS.map((preset) => (
+                        <option key={preset} value={preset}>
+                          {preset}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                          <div>
-                            <label className="block text-xs text-[#6B7280] mb-1">
-                              Extra Player / Controller (₹/hr)
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              value={row.extraPlayerPricePerHour}
-                              onChange={(e) =>
-                                updateConsoleRow(
-                                  row.id,
-                                  'extraPlayerPricePerHour',
-                                  e.target.value
-                                )
-                              }
-                              placeholder="50"
-                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs text-[#6B7280] mb-1">
-                              Max Players per Console
-                            </label>
-                            <select
-                              value={row.maxPlayersPerConsole}
-                              onChange={(e) =>
-                                updateConsoleRow(
-                                  row.id,
-                                  'maxPlayersPerConsole',
-                                  e.target.value
-                                )
-                              }
-                              className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
-                            >
-                              {[1, 2, 3, 4, 5, 6, 7, 8].map((cnt) => (
-                                <option key={cnt} value={String(cnt)}>
-                                  Up to {cnt} {cnt === 1 ? 'player' : 'players'}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
+                  <div>
+                    <label
+                      htmlFor="onb-hz"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Monitor Refresh Rate *
+                    </label>
+                    <select
+                      id="onb-hz"
+                      value={monitorHz}
+                      onChange={(e) => setMonitorHz(e.target.value)}
+                      className="w-full h-11 px-3 bg-white border border-[#E5E7EB] rounded-xl font-mono text-sm text-[#111827] focus:border-[#111827] tabular-nums"
+                    >
+                      {MONITOR_HZ_PRESETS.map((hzPreset) => (
+                        <option key={hzPreset} value={String(hzPreset)}>
+                          {hzPreset}Hz
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                        {baseRate > 0 && (
-                          <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
-                            Pricing preview: 1P ₹{baseRate}/hr
-                            {maxPlayers >= 2
-                              ? ` · 2P ₹${baseRate + extraRate}/hr`
-                              : ''}
-                            {maxPlayers > 2
-                              ? ` · ${maxPlayers}P ₹${baseRate + extraRate * (maxPlayers - 1)}/hr`
-                              : ''}
-                          </p>
-                        )}
+                  <div>
+                    <label
+                      htmlFor="onb-monitor-details"
+                      className="block text-xs font-medium text-[#374151] mb-1"
+                    >
+                      Monitor Panel (optional)
+                    </label>
+                    <input
+                      id="onb-monitor-details"
+                      type="text"
+                      value={monitorDetails}
+                      onChange={(e) => setMonitorDetails(e.target.value)}
+                      placeholder='e.g. 27" QHD OLED'
+                      className="w-full h-11 px-3.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:border-[#111827]"
+                    />
+                  </div>
+                </div>
+
+                {/* Required Specs Verification Photo / Screenshot */}
+                <div className="pt-2 space-y-2 border-t border-[#E5E7EB]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <div>
+                      <span className="text-xs font-medium text-[#374151] inline-flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#111827]" />
+                        <span>Specs Verification Photo / Screenshot *</span>
+                      </span>
+                      <p className="text-[11px] text-[#6B7280] mt-0.5">
+                        Upload a photo of your PC rig or a Task Manager / DxDiag screenshot.
+                      </p>
+                    </div>
+                    <label className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{specsProofImageUrl ? 'Replace Proof' : 'Upload Proof *'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleSpecsProofUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+
+                  {specsProofImageUrl ? (
+                    <div className="relative rounded-xl overflow-hidden border border-[#E5E7EB] bg-white aspect-[16/9] max-h-48">
+                      <img
+                        src={specsProofImageUrl}
+                        alt="Specs verification proof"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute bottom-2 left-2 px-2.5 py-1 rounded-md bg-white/95 border border-[#E5E7EB] text-[11px] font-semibold text-[#111827] inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>Specs Verified Preview</span>
                       </div>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        onClick={() => setSpecsProofImageUrl('')}
+                        aria-label="Remove specs verification photo"
+                        className="absolute top-2 right-2 w-8 h-8 rounded-lg bg-white/95 border border-[#E5E7EB] text-[#111827] hover:text-[#B91C1C] flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="p-4 bg-white border border-dashed border-[#D1D5DB] rounded-xl text-xs text-[#6B7280]">
+                      Required — upload a Task Manager, DxDiag, or rig photo to unlock the public Specs Verified badge.
+                    </div>
+                  )}
                 </div>
+              </>
+            )}
+          </div>
+        )}
 
+        {/* STEP 3: Independent Consoles, Racing Sims & VR Rigs */}
+        {step === 2 && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-base font-semibold text-[#111827]">
+                Consoles, Racing Sims &amp; VR Rigs
+              </h2>
+              <p className="text-xs text-[#6B7280] mt-0.5">
+                Toggle any zone independently. Add individual Racing Sims or VR Rigs with their own hardware specs &amp; hourly rates, or split multi-unit rows into independent rigs.
+              </p>
+            </div>
+
+            {/* 3A: Consoles */}
+            <div className="space-y-3 pb-5 border-b border-[#E5E7EB]">
+              <label className="flex items-center justify-between gap-4 p-4 bg-white border border-[#E5E7EB] rounded-xl cursor-pointer select-none">
+                <div>
+                  <p className="text-sm font-medium text-[#111827]">
+                    Console Stations ({optOutConsoles ? 'Off' : 'Enabled'})
+                  </p>
+                  <p className="text-xs text-[#6B7280]">
+                    PS5, Xbox Series X, Switch — with optional extra-controller pricing
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => addConsoleRow()}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+                  role="switch"
+                  aria-checked={!optOutConsoles}
+                  onClick={() => {
+                    setOptOutConsoles((prev) => !prev);
+                    setError('');
+                  }}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    !optOutConsoles ? 'bg-[#111827]' : 'bg-[#D1D5DB]'
+                  }`}
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add another console</span>
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full bg-white transition-transform ${
+                      !optOutConsoles ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
                 </button>
-              </div>
-            )}
+              </label>
+
+              {!optOutConsoles && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-[#6B7280]">Quick fill:</span>
+                    {QUICK_CONSOLES.map((preset) => (
+                      <button
+                        key={preset.name}
+                        type="button"
+                        onClick={() => addConsoleRow(preset)}
+                        className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+                      >
+                        + {preset.name}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-3">
+                    {consoles.map((row, idx) => {
+                      const baseRate = Math.max(0, Math.round(Number(row.pricePerHour) || 0));
+                      const extraRate = Math.max(
+                        0,
+                        Math.round(Number(row.extraPlayerPricePerHour || '0') || 0)
+                      );
+                      const maxPlayers = Math.max(
+                        1,
+                        Math.min(8, Math.round(Number(row.maxPlayersPerConsole || '4') || 4))
+                      );
+                      const unitCount = Math.max(1, Math.round(Number(row.count) || 1));
+
+                      return (
+                        <div
+                          key={row.id}
+                          className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-[#6B7280]">
+                              Console #{idx + 1}
+                            </span>
+                            <div className="flex items-center gap-3">
+                              {unitCount > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => splitConsoleRow(row.id)}
+                                  className="text-xs font-medium text-[#111827] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Split className="w-3.5 h-3.5" />
+                                  <span>Split into {unitCount} Independent Consoles</span>
+                                </button>
+                              )}
+                              {consoles.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeConsoleRow(row.id)}
+                                  aria-label="Remove console"
+                                  className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Remove</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                            <div className="sm:col-span-6">
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Console Name *
+                              </label>
+                              <input
+                                type="text"
+                                value={row.name}
+                                onChange={(e) =>
+                                  updateConsoleRow(row.id, 'name', e.target.value)
+                                }
+                                placeholder="e.g. PS5, Xbox Series X"
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-sm text-[#111827] focus:bg-white focus:border-[#111827]"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                1P Base (₹/hr) *
+                              </label>
+                              <input
+                                type="number"
+                                min={10}
+                                value={row.pricePerHour}
+                                onChange={(e) =>
+                                  updateConsoleRow(row.id, 'pricePerHour', e.target.value)
+                                }
+                                placeholder="200"
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Units *
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={row.count}
+                                onChange={(e) =>
+                                  updateConsoleRow(row.id, 'count', e.target.value)
+                                }
+                                placeholder="2"
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                            <div>
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Extra Player / Controller (₹/hr)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={row.extraPlayerPricePerHour}
+                                onChange={(e) =>
+                                  updateConsoleRow(
+                                    row.id,
+                                    'extraPlayerPricePerHour',
+                                    e.target.value
+                                  )
+                                }
+                                placeholder="50"
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Max Players per Console
+                              </label>
+                              <select
+                                value={row.maxPlayersPerConsole}
+                                onChange={(e) =>
+                                  updateConsoleRow(
+                                    row.id,
+                                    'maxPlayersPerConsole',
+                                    e.target.value
+                                  )
+                                }
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                              >
+                                {[1, 2, 3, 4, 5, 6, 7, 8].map((cnt) => (
+                                  <option key={cnt} value={String(cnt)}>
+                                    Up to {cnt} {cnt === 1 ? 'player' : 'players'}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          {baseRate > 0 && (
+                            <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+                              Pricing preview: 1P ₹{baseRate}/hr
+                              {maxPlayers >= 2
+                                ? ` · 2P ₹${baseRate + extraRate}/hr`
+                                : ''}
+                              {maxPlayers > 2
+                                ? ` · ${maxPlayers}P ₹${baseRate + extraRate * (maxPlayers - 1)}/hr`
+                                : ''}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => addConsoleRow()}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Console</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 3B: Racing Simulators (Every Single Rig Independent) */}
+            <div className="space-y-3 pb-5 border-b border-[#E5E7EB]">
+              <label className="flex items-center justify-between gap-4 p-4 bg-white border border-[#E5E7EB] rounded-xl cursor-pointer select-none">
+                <div>
+                  <p className="text-sm font-medium text-[#111827]">
+                    Racing Simulators ({hasRacingSims ? 'Enabled' : 'Off'})
+                  </p>
+                  <p className="text-xs text-[#6B7280]">
+                    Configure every single racing rig independently with its own wheelbase, motion/display, and ₹/hr rate
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hasRacingSims}
+                  onClick={() => {
+                    const next = !hasRacingSims;
+                    setHasRacingSims(next);
+                    if (next && racingSims.length === 0) {
+                      addRacingSimRow(QUICK_RACING_SIM_TEMPLATES[1]);
+                    }
+                    setError('');
+                  }}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    hasRacingSims ? 'bg-[#111827]' : 'bg-[#D1D5DB]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full bg-white transition-transform ${
+                      hasRacingSims ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </label>
+
+              {hasRacingSims && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-[#6B7280]">Quick add independent rig:</span>
+                    {QUICK_RACING_SIM_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.name}
+                        type="button"
+                        onClick={() => addRacingSimRow(tpl)}
+                        className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+                      >
+                        + {tpl.name}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-3">
+                    {racingSims.map((sim, idx) => {
+                      const qty = Math.max(1, Math.round(Number(sim.count) || 1));
+                      return (
+                        <div
+                          key={sim.id}
+                          className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#111827]">
+                              {qty === 1
+                                ? `Independent Racing Sim #${idx + 1}`
+                                : `Racing Sim Group #${idx + 1} (${qty} identical rigs)`}
+                            </span>
+                            <div className="flex items-center gap-3">
+                              {qty > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => splitRacingSimRow(sim.id)}
+                                  className="text-xs font-medium text-[#111827] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Split className="w-3.5 h-3.5" />
+                                  <span>Split into {qty} Independent Sims</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRacingSims((prev) =>
+                                    prev.filter((r) => r.id !== sim.id)
+                                  )
+                                }
+                                aria-label="Remove racing sim"
+                                className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Remove</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                            <div className="sm:col-span-6">
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Rig Name / Bay Label *
+                              </label>
+                              <input
+                                type="text"
+                                value={sim.name}
+                                onChange={(e) =>
+                                  updateRacingSimRow(sim.id, 'name', e.target.value)
+                                }
+                                placeholder="e.g. F1 Motion Sim #1"
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-sm text-[#111827] focus:bg-white focus:border-[#111827]"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Rate (₹/hr) *
+                              </label>
+                              <input
+                                type="number"
+                                min={10}
+                                value={sim.pricePerHour}
+                                onChange={(e) =>
+                                  updateRacingSimRow(sim.id, 'pricePerHour', e.target.value)
+                                }
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Units (1 = single rig) *
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={sim.count}
+                                onChange={(e) =>
+                                  updateRacingSimRow(sim.id, 'count', e.target.value)
+                                }
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <label className="block text-xs text-[#6B7280]">
+                                  Wheelbase &amp; Pedals *
+                                </label>
+                                <select
+                                  aria-label="Choose wheelbase preset"
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      updateRacingSimRow(sim.id, 'wheelbaseSpec', e.target.value);
+                                    }
+                                  }}
+                                  className="text-[11px] text-[#111827] bg-transparent underline cursor-pointer max-w-[140px]"
+                                >
+                                  <option value="">Presets...</option>
+                                  {SIM_WHEELBASE_PRESETS.map((p) => (
+                                    <option key={p} value={p}>
+                                      {p}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <input
+                                type="text"
+                                value={sim.wheelbaseSpec}
+                                onChange={(e) =>
+                                  updateRacingSimRow(sim.id, 'wheelbaseSpec', e.target.value)
+                                }
+                                placeholder="e.g. Moza R9 Direct Drive + Load Cell Pedals"
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs text-[#111827] focus:bg-white focus:border-[#111827]"
+                              />
+                            </div>
+
+                            <div>
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <label className="block text-xs text-[#6B7280]">
+                                  Motion &amp; Display *
+                                </label>
+                                <select
+                                  aria-label="Choose motion and display preset"
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      updateRacingSimRow(sim.id, 'motionAndDisplay', e.target.value);
+                                    }
+                                  }}
+                                  className="text-[11px] text-[#111827] bg-transparent underline cursor-pointer max-w-[140px]"
+                                >
+                                  <option value="">Presets...</option>
+                                  {SIM_DISPLAY_MOTION_PRESETS.map((p) => (
+                                    <option key={p} value={p}>
+                                      {p}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <input
+                                type="text"
+                                value={sim.motionAndDisplay}
+                                onChange={(e) =>
+                                  updateRacingSimRow(sim.id, 'motionAndDisplay', e.target.value)
+                                }
+                                placeholder='e.g. 3DOF Motion + Triple 144Hz'
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs text-[#111827] focus:bg-white focus:border-[#111827]"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => addRacingSimRow()}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Independent Racing Sim</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 3C: VR Rigs (Every Single Rig Independent) */}
+            <div className="space-y-3">
+              <label className="flex items-center justify-between gap-4 p-4 bg-white border border-[#E5E7EB] rounded-xl cursor-pointer select-none">
+                <div>
+                  <p className="text-sm font-medium text-[#111827]">
+                    VR Rigs ({hasVrRigs ? 'Enabled' : 'Off'})
+                  </p>
+                  <p className="text-xs text-[#6B7280]">
+                    Configure every single VR rig independently with its own headset, play space, and ₹/hr rate
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hasVrRigs}
+                  onClick={() => {
+                    const next = !hasVrRigs;
+                    setHasVrRigs(next);
+                    if (next && vrRigs.length === 0) {
+                      addVrRigRow(QUICK_VR_RIG_TEMPLATES[0]);
+                    }
+                    setError('');
+                  }}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    hasVrRigs ? 'bg-[#111827]' : 'bg-[#D1D5DB]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full bg-white transition-transform ${
+                      hasVrRigs ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </label>
+
+              {hasVrRigs && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-[#6B7280]">Quick add independent VR rig:</span>
+                    {QUICK_VR_RIG_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.name}
+                        type="button"
+                        onClick={() => addVrRigRow(tpl)}
+                        className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+                      >
+                        + {tpl.name}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-3">
+                    {vrRigs.map((vr, idx) => {
+                      const qty = Math.max(1, Math.round(Number(vr.count) || 1));
+                      return (
+                        <div
+                          key={vr.id}
+                          className="p-4 bg-white border border-[#E5E7EB] rounded-xl space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#111827]">
+                              {qty === 1
+                                ? `Independent VR Rig #${idx + 1}`
+                                : `VR Rig Group #${idx + 1} (${qty} identical bays)`}
+                            </span>
+                            <div className="flex items-center gap-3">
+                              {qty > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => splitVrRigRow(vr.id)}
+                                  className="text-xs font-medium text-[#111827] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Split className="w-3.5 h-3.5" />
+                                  <span>Split into {qty} Independent Rigs</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setVrRigs((prev) => prev.filter((r) => r.id !== vr.id))
+                                }
+                                aria-label="Remove VR rig"
+                                className="text-xs text-[#6B7280] hover:text-[#B91C1C] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Remove</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                            <div className="sm:col-span-6">
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Rig Name / Bay Label *
+                              </label>
+                              <input
+                                type="text"
+                                value={vr.name}
+                                onChange={(e) =>
+                                  updateVrRigRow(vr.id, 'name', e.target.value)
+                                }
+                                placeholder="e.g. Quest 3 Arena #1"
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-sm text-[#111827] focus:bg-white focus:border-[#111827]"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Rate (₹/hr) *
+                              </label>
+                              <input
+                                type="number"
+                                min={10}
+                                value={vr.pricePerHour}
+                                onChange={(e) =>
+                                  updateVrRigRow(vr.id, 'pricePerHour', e.target.value)
+                                }
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-xs text-[#6B7280] mb-1">
+                                Units (1 = single rig) *
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={vr.count}
+                                onChange={(e) =>
+                                  updateVrRigRow(vr.id, 'count', e.target.value)
+                                }
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-sm text-[#111827] focus:bg-white focus:border-[#111827] tabular-nums"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <label className="block text-xs text-[#6B7280]">
+                                  VR Headset *
+                                </label>
+                                <select
+                                  aria-label="Choose VR headset preset"
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      updateVrRigRow(vr.id, 'headsetSpec', e.target.value);
+                                    }
+                                  }}
+                                  className="text-[11px] text-[#111827] bg-transparent underline cursor-pointer max-w-[140px]"
+                                >
+                                  <option value="">Presets...</option>
+                                  {VR_HEADSET_PRESETS.map((p) => (
+                                    <option key={p} value={p}>
+                                      {p}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <input
+                                type="text"
+                                value={vr.headsetSpec}
+                                onChange={(e) =>
+                                  updateVrRigRow(vr.id, 'headsetSpec', e.target.value)
+                                }
+                                placeholder="e.g. Meta Quest 3 (Wireless PCVR)"
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs text-[#111827] focus:bg-white focus:border-[#111827]"
+                              />
+                            </div>
+
+                            <div>
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <label className="block text-xs text-[#6B7280]">
+                                  Play Space &amp; Tracking *
+                                </label>
+                                <select
+                                  aria-label="Choose VR play space preset"
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      updateVrRigRow(vr.id, 'playSpace', e.target.value);
+                                    }
+                                  }}
+                                  className="text-[11px] text-[#111827] bg-transparent underline cursor-pointer max-w-[140px]"
+                                >
+                                  <option value="">Presets...</option>
+                                  {VR_PLAYSPACE_PRESETS.map((p) => (
+                                    <option key={p} value={p}>
+                                      {p}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <input
+                                type="text"
+                                value={vr.playSpace}
+                                onChange={(e) =>
+                                  updateVrRigRow(vr.id, 'playSpace', e.target.value)
+                                }
+                                placeholder="e.g. Free-Roam Wireless Arena (4m × 4m)"
+                                className="w-full h-10 px-3 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs text-[#111827] focus:bg-white focus:border-[#111827]"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => addVrRigRow()}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Independent VR Rig</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1377,25 +2116,46 @@ export function CafeOnboardingWizard({
               <p className="font-semibold text-[#111827]">Ready to publish</p>
               <p className="text-[#4B5563]">
                 <span className="font-medium text-[#111827]">{name}</span> · {area},{' '}
-                {resolvedCity} · ₹{hourlyPcPrice}/hr PC ({pcCount} PCs · {gpu} · {monitorHz}Hz)
+                {resolvedCity}
+                {hasPcs
+                  ? ` · ₹${hourlyPcPrice}/hr PC (${pcCount} PCs · ${gpu} · ${monitorHz}Hz)`
+                  : ' · No PC Zone'}
               </p>
               <p className="text-[#4B5563]">
-                Photos: Cover uploaded · {galleryImages.length} gallery · Specs Verified proof attached
+                Photos: Cover uploaded · {galleryImages.length} gallery
+                {hasPcs ? ' · Specs Verified proof attached' : ''}
               </p>
-              <p className="text-[#4B5563]">
-                {optOutConsoles
-                  ? 'Consoles: Opted out (PC-only cafe)'
-                  : `Consoles: ${consoles
-                      .map(
-                        (c) =>
-                          `${c.name} (₹${c.pricePerHour}/hr${
-                            Number(c.extraPlayerPricePerHour || '0') > 0
-                              ? ` +₹${c.extraPlayerPricePerHour}/extra player, max ${c.maxPlayersPerConsole || '4'}P`
-                              : ''
-                          })`
-                      )
-                      .join(', ')}`}
-              </p>
+              {!optOutConsoles && consoles.length > 0 && (
+                <p className="text-[#4B5563]">
+                  Consoles:{' '}
+                  {consoles
+                    .map(
+                      (c) =>
+                        `${c.name} ×${c.count} (₹${c.pricePerHour}/hr${
+                          Number(c.extraPlayerPricePerHour || '0') > 0
+                            ? ` +₹${c.extraPlayerPricePerHour}/extra player, max ${c.maxPlayersPerConsole || '4'}P`
+                            : ''
+                        })`
+                    )
+                    .join(', ')}
+                </p>
+              )}
+              {hasRacingSims && racingSims.length > 0 && (
+                <p className="text-[#4B5563]">
+                  Racing Sims:{' '}
+                  {racingSims
+                    .map((s) => `${s.name} ×${s.count} (₹${s.pricePerHour}/hr)`)
+                    .join(', ')}
+                </p>
+              )}
+              {hasVrRigs && vrRigs.length > 0 && (
+                <p className="text-[#4B5563]">
+                  VR Rigs:{' '}
+                  {vrRigs
+                    .map((v) => `${v.name} ×${v.count} (₹${v.pricePerHour}/hr)`)
+                    .join(', ')}
+                </p>
+              )}
               <p className="text-[#4B5563]">
                 Direct UPI:{' '}
                 <span className="font-mono text-[#111827]">
@@ -1437,7 +2197,11 @@ export function CafeOnboardingWizard({
             <button
               type="button"
               onClick={handleNext}
-              disabled={uploadingPhotos || (step === 0 && !coverImageUrl) || (step === 1 && !specsProofImageUrl)}
+              disabled={
+                uploadingPhotos ||
+                (step === 0 && !coverImageUrl) ||
+                (step === 1 && hasPcs && !specsProofImageUrl)
+              }
               className="min-h-[44px] px-5 py-2 rounded-xl bg-[#111827] text-white text-sm font-medium hover:bg-[#1F2937] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <span>{uploadingPhotos ? 'Compressing...' : 'Continue'}</span>
@@ -1447,7 +2211,12 @@ export function CafeOnboardingWizard({
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={submitting || uploadingPhotos || !coverImageUrl || !specsProofImageUrl}
+              disabled={
+                submitting ||
+                uploadingPhotos ||
+                !coverImageUrl ||
+                (hasPcs && !specsProofImageUrl)
+              }
               className="min-h-[44px] px-5 py-2 rounded-xl bg-[#111827] text-white text-sm font-semibold hover:bg-[#1F2937] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Check className="w-4 h-4" />

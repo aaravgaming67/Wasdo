@@ -10,6 +10,7 @@ import {
   QrCode,
   Search,
   Smartphone,
+  Split,
   Star,
   Trash2,
   UtensilsCrossed,
@@ -24,11 +25,21 @@ import type {
   CafeReview,
   ConsoleOption,
   OwnerSession,
+  RacingSimOption,
   SnackCategory,
   SnackItem,
   SnackOrderStatus,
+  VrRigOption,
   WeeklySettlement,
 } from '../types/wasdo';
+import {
+  QUICK_RACING_SIM_TEMPLATES,
+  QUICK_VR_RIG_TEMPLATES,
+  SIM_DISPLAY_MOTION_PRESETS,
+  SIM_WHEELBASE_PRESETS,
+  VR_HEADSET_PRESETS,
+  VR_PLAYSPACE_PRESETS,
+} from '../lib/presets';
 import { readUploadedImage } from '../lib/imageUpload';
 import {
   buildSampleCafeUpiId,
@@ -174,6 +185,37 @@ export function CafeAdminDashboard({
   const [consoleEditError, setConsoleEditError] = useState('');
   const [consoleEditSaved, setConsoleEditSaved] = useState(false);
 
+  // Inline Independent Racing Sims & VR Rigs editors
+  const [editingSims, setEditingSims] = useState(false);
+  const [simDrafts, setSimDrafts] = useState<
+    Array<{
+      id: string;
+      name: string;
+      wheelbaseSpec: string;
+      motionAndDisplay: string;
+      pricePerHour: string;
+      count: string;
+    }>
+  >([]);
+  const [savingSims, setSavingSims] = useState(false);
+  const [simEditError, setSimEditError] = useState('');
+  const [simEditSaved, setSimEditSaved] = useState(false);
+
+  const [editingVrRigs, setEditingVrRigs] = useState(false);
+  const [vrDrafts, setVrDrafts] = useState<
+    Array<{
+      id: string;
+      name: string;
+      headsetSpec: string;
+      playSpace: string;
+      pricePerHour: string;
+      count: string;
+    }>
+  >([]);
+  const [savingVrRigs, setSavingVrRigs] = useState(false);
+  const [vrEditError, setVrEditError] = useState('');
+  const [vrEditSaved, setVrEditSaved] = useState(false);
+
   const activeCafe = useMemo(
     () => ownerCafes.find((c) => c.id === selectedCafeId) || ownerCafes[0],
     [ownerCafes, selectedCafeId]
@@ -235,11 +277,39 @@ export function CafeAdminDashboard({
         count: String(c.count),
       }))
     );
+    setEditingSims(false);
+    setSimEditError('');
+    setSimEditSaved(false);
+    setSimDrafts(
+      (activeCafe.racingSims || []).map((s) => ({
+        id: s.id,
+        name: s.name,
+        wheelbaseSpec: s.wheelbaseSpec,
+        motionAndDisplay: s.motionAndDisplay,
+        pricePerHour: String(s.pricePerHour),
+        count: String(s.count),
+      }))
+    );
+    setEditingVrRigs(false);
+    setVrEditError('');
+    setVrEditSaved(false);
+    setVrDrafts(
+      (activeCafe.vrRigs || []).map((v) => ({
+        id: v.id,
+        name: v.name,
+        headsetSpec: v.headsetSpec,
+        playSpace: v.playSpace,
+        pricePerHour: String(v.pricePerHour),
+        count: String(v.count),
+      }))
+    );
   }, [
     activeCafe?.id,
     activeCafe?.name,
     activeCafe?.snacks,
     activeCafe?.consoles,
+    activeCafe?.racingSims,
+    activeCafe?.vrRigs,
     activeCafe?.payoutDetails,
     owner.name,
   ]);
@@ -556,6 +626,126 @@ export function CafeAdminDashboard({
     }
   };
 
+  const handleSaveRacingSims = async () => {
+    setSimEditError('');
+    for (const s of simDrafts) {
+      if (!s.name.trim()) {
+        setSimEditError('Every Racing Sim must have an independent rig name.');
+        return;
+      }
+      if (!s.wheelbaseSpec.trim() || !s.motionAndDisplay.trim()) {
+        setSimEditError(`Enter wheelbase & motion/display specs for ${s.name.trim()}.`);
+        return;
+      }
+      const rate = Number(s.pricePerHour);
+      if (!Number.isFinite(rate) || rate <= 0) {
+        setSimEditError(`Enter a valid ₹/hr rate for ${s.name.trim()}.`);
+        return;
+      }
+      const qty = Number(s.count);
+      if (!Number.isFinite(qty) || qty < 1) {
+        setSimEditError(`Enter at least 1 unit for ${s.name.trim()}.`);
+        return;
+      }
+    }
+
+    const normalized: RacingSimOption[] = simDrafts.map((s, idx) => ({
+      id: s.id || `sim-${Date.now()}-${idx}`,
+      name: s.name.trim(),
+      wheelbaseSpec: s.wheelbaseSpec.trim(),
+      motionAndDisplay: s.motionAndDisplay.trim(),
+      pricePerHour: Math.round(Number(s.pricePerHour)),
+      count: Math.max(1, Math.round(Number(s.count))),
+    }));
+
+    const hasOtherZone =
+      activeCafe.hasPcs !== false ||
+      (activeCafe.hasConsoles && activeCafe.consoles.length > 0) ||
+      (Boolean(activeCafe.hasVrRigs) && (activeCafe.vrRigs?.length || 0) > 0);
+    if (normalized.length === 0 && !hasOtherZone) {
+      setSimEditError('At least one active station zone is required.');
+      return;
+    }
+
+    setSavingSims(true);
+    try {
+      await onUpdateCafe({
+        ...activeCafe,
+        hasRacingSims: normalized.length > 0,
+        racingSims: normalized,
+      });
+      setEditingSims(false);
+      setSimEditSaved(true);
+      window.setTimeout(() => setSimEditSaved(false), 2500);
+    } catch (err: unknown) {
+      setSimEditError(
+        err instanceof Error ? err.message : 'Could not update Racing Sims.'
+      );
+    } finally {
+      setSavingSims(false);
+    }
+  };
+
+  const handleSaveVrRigs = async () => {
+    setVrEditError('');
+    for (const v of vrDrafts) {
+      if (!v.name.trim()) {
+        setVrEditError('Every VR Rig must have an independent rig name.');
+        return;
+      }
+      if (!v.headsetSpec.trim() || !v.playSpace.trim()) {
+        setVrEditError(`Enter headset & play space specs for ${v.name.trim()}.`);
+        return;
+      }
+      const rate = Number(v.pricePerHour);
+      if (!Number.isFinite(rate) || rate <= 0) {
+        setVrEditError(`Enter a valid ₹/hr rate for ${v.name.trim()}.`);
+        return;
+      }
+      const qty = Number(v.count);
+      if (!Number.isFinite(qty) || qty < 1) {
+        setVrEditError(`Enter at least 1 unit for ${v.name.trim()}.`);
+        return;
+      }
+    }
+
+    const normalized: VrRigOption[] = vrDrafts.map((v, idx) => ({
+      id: v.id || `vr-${Date.now()}-${idx}`,
+      name: v.name.trim(),
+      headsetSpec: v.headsetSpec.trim(),
+      playSpace: v.playSpace.trim(),
+      pricePerHour: Math.round(Number(v.pricePerHour)),
+      count: Math.max(1, Math.round(Number(v.count))),
+    }));
+
+    const hasOtherZone =
+      activeCafe.hasPcs !== false ||
+      (activeCafe.hasConsoles && activeCafe.consoles.length > 0) ||
+      (Boolean(activeCafe.hasRacingSims) && (activeCafe.racingSims?.length || 0) > 0);
+    if (normalized.length === 0 && !hasOtherZone) {
+      setVrEditError('At least one active station zone is required.');
+      return;
+    }
+
+    setSavingVrRigs(true);
+    try {
+      await onUpdateCafe({
+        ...activeCafe,
+        hasVrRigs: normalized.length > 0,
+        vrRigs: normalized,
+      });
+      setEditingVrRigs(false);
+      setVrEditSaved(true);
+      window.setTimeout(() => setVrEditSaved(false), 2500);
+    } catch (err: unknown) {
+      setVrEditError(
+        err instanceof Error ? err.message : 'Could not update VR Rigs.'
+      );
+    } finally {
+      setSavingVrRigs(false);
+    }
+  };
+
   const handleSavePayoutDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     setPayoutError('');
@@ -662,11 +852,19 @@ export function CafeAdminDashboard({
             )}
           </div>
           <p className="mt-0.5 text-sm text-[#4B5563]">
-            {activeCafe.area}, {activeCafe.city} · ₹{activeCafe.hourlyPcPrice}/hr PC ·{' '}
-            {activeCafe.pcSpecs.pcCount} PCs
+            {activeCafe.area}, {activeCafe.city}
+            {activeCafe.hasPcs !== false
+              ? ` · ₹${activeCafe.hourlyPcPrice}/hr PC · ${activeCafe.pcSpecs.pcCount} PCs`
+              : ''}
             {activeCafe.hasConsoles && activeCafe.consoles.length > 0
-              ? ` · ${activeCafe.consoles.length} console types`
-              : ' · PC-only'}
+              ? ` · ${activeCafe.consoles.reduce((s, c) => s + c.count, 0)} consoles`
+              : ''}
+            {activeCafe.hasRacingSims && (activeCafe.racingSims?.length || 0) > 0
+              ? ` · ${(activeCafe.racingSims || []).reduce((s, c) => s + c.count, 0)} racing sims`
+              : ''}
+            {activeCafe.hasVrRigs && (activeCafe.vrRigs?.length || 0) > 0
+              ? ` · ${(activeCafe.vrRigs || []).reduce((s, c) => s + c.count, 0)} VR rigs`
+              : ''}
           </p>
         </div>
 
@@ -712,7 +910,7 @@ export function CafeAdminDashboard({
             className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Gamepad2 className="w-3.5 h-3.5" />
-            <span>Console Rates</span>
+            <span>Rigs &amp; Rates</span>
           </button>
 
           <button
@@ -1638,36 +1836,47 @@ export function CafeAdminDashboard({
               Published Hardware
             </h2>
             <dl className="space-y-2.5 text-sm">
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#6B7280]">PC Rate</dt>
-                <dd className="font-mono font-semibold text-[#111827] tabular-nums">
-                  ₹{activeCafe.hourlyPcPrice}/hr
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#6B7280]">GPU</dt>
-                <dd className="font-medium text-[#111827] text-right">
-                  {activeCafe.pcSpecs.gpu}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#6B7280]">CPU</dt>
-                <dd className="font-medium text-[#111827] text-right">
-                  {activeCafe.pcSpecs.cpu}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#6B7280]">RAM &amp; Display</dt>
-                <dd className="font-mono text-xs font-medium text-[#111827] text-right tabular-nums">
-                  {activeCafe.pcSpecs.ram} · {activeCafe.pcSpecs.monitorHz}Hz
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#6B7280]">PC Stations</dt>
-                <dd className="font-mono font-medium text-[#111827] tabular-nums">
-                  {activeCafe.pcSpecs.pcCount}
-                </dd>
-              </div>
+              {activeCafe.hasPcs !== false ? (
+                <>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-[#6B7280]">PC Rate</dt>
+                    <dd className="font-mono font-semibold text-[#111827] tabular-nums">
+                      ₹{activeCafe.hourlyPcPrice}/hr
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-[#6B7280]">GPU</dt>
+                    <dd className="font-medium text-[#111827] text-right">
+                      {activeCafe.pcSpecs.gpu}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-[#6B7280]">CPU</dt>
+                    <dd className="font-medium text-[#111827] text-right">
+                      {activeCafe.pcSpecs.cpu}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-[#6B7280]">RAM &amp; Display</dt>
+                    <dd className="font-mono text-xs font-medium text-[#111827] text-right tabular-nums">
+                      {activeCafe.pcSpecs.ram} · {activeCafe.pcSpecs.monitorHz}Hz
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-[#6B7280]">PC Stations</dt>
+                    <dd className="font-mono font-medium text-[#111827] tabular-nums">
+                      {activeCafe.pcSpecs.pcCount}
+                    </dd>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-[#6B7280]">Gaming PC Zone</dt>
+                  <dd className="text-xs font-medium text-[#6B7280]">
+                    Off (Sim / Console / VR venue)
+                  </dd>
+                </div>
+              )}
               <div className="pt-3 border-t border-[#E5E7EB] space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-[#6B7280]">Consoles &amp; Extra Players</dt>
@@ -1691,7 +1900,7 @@ export function CafeAdminDashboard({
                     }}
                     className="text-xs font-medium text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
                   >
-                    {editingConsoles ? 'Cancel' : 'Edit Console Rates'}
+                    {editingConsoles ? 'Cancel' : 'Edit Consoles'}
                   </button>
                 </div>
 
@@ -1723,6 +1932,31 @@ export function CafeAdminDashboard({
                             placeholder="Console Name"
                             className="flex-1 h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs font-medium text-[#111827]"
                           />
+                          {Number(row.count) > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConsoleDrafts((prev) =>
+                                  prev.flatMap((r) => {
+                                    if (r.id !== row.id) return [r];
+                                    const qty = Math.max(1, Math.min(20, Math.round(Number(r.count) || 1)));
+                                    const base = r.name.trim() || 'Console';
+                                    return Array.from({ length: qty }, (_, i) => ({
+                                      ...r,
+                                      id: `${r.id}-u-${i + 1}-${Date.now()}`,
+                                      name: `${base} #${i + 1}`,
+                                      count: '1',
+                                    }));
+                                  })
+                                )
+                              }
+                              title="Split into independent consoles"
+                              className="h-8 px-2 rounded-lg border border-[#E5E7EB] text-[11px] font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Split className="w-3 h-3" />
+                              <span>Split</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -1804,7 +2038,7 @@ export function CafeAdminDashboard({
                           </div>
                           <div>
                             <label className="block text-[11px] text-[#6B7280] mb-0.5">
-                              No. of Consoles
+                              Units
                             </label>
                             <input
                               type="number"
@@ -1847,7 +2081,7 @@ export function CafeAdminDashboard({
                             pricePerHour: '200',
                             extraPlayerPricePerHour: '50',
                             maxPlayersPerConsole: '4',
-                            count: '2',
+                            count: '1',
                           },
                         ])
                       }
@@ -1881,7 +2115,7 @@ export function CafeAdminDashboard({
                       >
                         <div>
                           <span className="font-medium text-[#111827]">
-                            {c.name} ({c.count} {c.count === 1 ? 'console' : 'consoles'})
+                            {c.name} ({c.count} {c.count === 1 ? 'unit' : 'units'})
                           </span>
                           <p className="text-[11px] font-mono text-[#6B7280] tabular-nums">
                             {(c.extraPlayerPricePerHour ?? 0) > 0
@@ -1896,9 +2130,513 @@ export function CafeAdminDashboard({
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-xs text-[#6B7280]">
-                    Opted out — listed as PC-only venue
+                  <p className="text-xs text-[#6B7280]">No console stations enabled</p>
+                )}
+              </div>
+
+              {/* Independent Racing Simulators Inline Editor */}
+              <div className="pt-3 border-t border-[#E5E7EB] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[#6B7280]">Racing Simulators</dt>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editingSims) {
+                        setSimDrafts(
+                          (activeCafe.racingSims || []).map((s) => ({
+                            id: s.id,
+                            name: s.name,
+                            wheelbaseSpec: s.wheelbaseSpec,
+                            motionAndDisplay: s.motionAndDisplay,
+                            pricePerHour: String(s.pricePerHour),
+                            count: String(s.count),
+                          }))
+                        );
+                      }
+                      setSimEditError('');
+                      setEditingSims((prev) => !prev);
+                    }}
+                    className="text-xs font-medium text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
+                  >
+                    {editingSims ? 'Cancel' : 'Edit Sims'}
+                  </button>
+                </div>
+
+                {simEditSaved && (
+                  <p className="text-xs font-medium text-[#111827] inline-flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Racing Sims saved live.</span>
                   </p>
+                )}
+
+                {editingSims ? (
+                  <div className="space-y-3">
+                    {simDrafts.map((row) => (
+                      <div
+                        key={row.id}
+                        className="p-3 bg-white border border-[#E5E7EB] rounded-xl space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            type="text"
+                            value={row.name}
+                            onChange={(e) =>
+                              setSimDrafts((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id ? { ...r, name: e.target.value } : r
+                                )
+                              )
+                            }
+                            placeholder="Sim Name"
+                            className="flex-1 h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs font-medium text-[#111827]"
+                          />
+                          {Number(row.count) > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSimDrafts((prev) =>
+                                  prev.flatMap((r) => {
+                                    if (r.id !== row.id) return [r];
+                                    const qty = Math.max(1, Math.min(20, Math.round(Number(r.count) || 1)));
+                                    const base = r.name.trim() || 'Racing Sim';
+                                    return Array.from({ length: qty }, (_, i) => ({
+                                      ...r,
+                                      id: `${r.id}-u-${i + 1}-${Date.now()}`,
+                                      name: `${base} #${i + 1}`,
+                                      count: '1',
+                                    }));
+                                  })
+                                )
+                              }
+                              title="Split into independent sims"
+                              className="h-8 px-2 rounded-lg border border-[#E5E7EB] text-[11px] font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Split className="w-3 h-3" />
+                              <span>Split</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSimDrafts((prev) =>
+                                prev.filter((r) => r.id !== row.id)
+                              )
+                            }
+                            aria-label="Remove racing sim"
+                            className="w-8 h-8 rounded-lg border border-[#E5E7EB] flex items-center justify-center text-[#6B7280] hover:text-[#B91C1C] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] text-[#6B7280] mb-0.5">
+                              Rate (₹/hr)
+                            </label>
+                            <input
+                              type="number"
+                              min={10}
+                              value={row.pricePerHour}
+                              onChange={(e) =>
+                                setSimDrafts((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id
+                                      ? { ...r, pricePerHour: e.target.value }
+                                      : r
+                                  )
+                                )
+                              }
+                              className="w-full h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-xs text-[#111827] tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-[#6B7280] mb-0.5">
+                              Units (1 = independent)
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={row.count}
+                              onChange={(e) =>
+                                setSimDrafts((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id ? { ...r, count: e.target.value } : r
+                                  )
+                                )
+                              }
+                              className="w-full h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-xs text-[#111827] tabular-nums"
+                            />
+                          </div>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={row.wheelbaseSpec}
+                          onChange={(e) =>
+                            setSimDrafts((prev) =>
+                              prev.map((r) =>
+                                r.id === row.id ? { ...r, wheelbaseSpec: e.target.value } : r
+                              )
+                            )
+                          }
+                          placeholder="Wheelbase & Pedals"
+                          className="w-full h-8 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-[11px] text-[#111827]"
+                        />
+                        <input
+                          type="text"
+                          value={row.motionAndDisplay}
+                          onChange={(e) =>
+                            setSimDrafts((prev) =>
+                              prev.map((r) =>
+                                r.id === row.id
+                                  ? { ...r, motionAndDisplay: e.target.value }
+                                  : r
+                              )
+                            )
+                          }
+                          placeholder="Motion & Display"
+                          className="w-full h-8 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-[11px] text-[#111827]"
+                        />
+                      </div>
+                    ))}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {QUICK_RACING_SIM_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.name}
+                          type="button"
+                          onClick={() =>
+                            setSimDrafts((prev) => [
+                              ...prev,
+                              {
+                                id: `sim-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                name: tpl.name,
+                                wheelbaseSpec: tpl.wheelbaseSpec,
+                                motionAndDisplay: tpl.motionAndDisplay,
+                                pricePerHour: tpl.pricePerHour,
+                                count: '1',
+                              },
+                            ])
+                          }
+                          className="px-2 py-1 rounded-md border border-[#E5E7EB] bg-white text-[11px] font-medium text-[#111827] hover:border-[#111827] cursor-pointer"
+                        >
+                          + {tpl.name}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSimDrafts((prev) => [
+                          ...prev,
+                          {
+                            id: `sim-${Date.now()}`,
+                            name: `Racing Sim #${prev.length + 1}`,
+                            wheelbaseSpec: SIM_WHEELBASE_PRESETS[3],
+                            motionAndDisplay: SIM_DISPLAY_MOTION_PRESETS[3],
+                            pricePerHour: '300',
+                            count: '1',
+                          },
+                        ])
+                      }
+                      className="w-full h-9 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Independent Sim</span>
+                    </button>
+
+                    {simEditError && (
+                      <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+                        {simEditError}
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={savingSims}
+                      onClick={() => void handleSaveRacingSims()}
+                      className="w-full h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] cursor-pointer disabled:opacity-60"
+                    >
+                      {savingSims ? 'Saving Racing Sims...' : 'Save Racing Sims'}
+                    </button>
+                  </div>
+                ) : activeCafe.hasRacingSims && (activeCafe.racingSims?.length || 0) > 0 ? (
+                  <ul className="space-y-2">
+                    {(activeCafe.racingSims || []).map((s) => (
+                      <li
+                        key={s.id}
+                        className="flex items-start justify-between gap-2 text-xs sm:text-sm"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-medium text-[#111827]">
+                            {s.name} ({s.count} {s.count === 1 ? 'rig' : 'rigs'})
+                          </span>
+                          <p className="text-[11px] text-[#6B7280] truncate">
+                            {s.wheelbaseSpec} · {s.motionAndDisplay}
+                          </p>
+                        </div>
+                        <span className="font-mono font-semibold tabular-nums shrink-0">
+                          ₹{s.pricePerHour}/hr
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-[#6B7280]">No racing sims enabled</p>
+                )}
+              </div>
+
+              {/* Independent VR Rigs Inline Editor */}
+              <div className="pt-3 border-t border-[#E5E7EB] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[#6B7280]">VR Rigs</dt>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editingVrRigs) {
+                        setVrDrafts(
+                          (activeCafe.vrRigs || []).map((v) => ({
+                            id: v.id,
+                            name: v.name,
+                            headsetSpec: v.headsetSpec,
+                            playSpace: v.playSpace,
+                            pricePerHour: String(v.pricePerHour),
+                            count: String(v.count),
+                          }))
+                        );
+                      }
+                      setVrEditError('');
+                      setEditingVrRigs((prev) => !prev);
+                    }}
+                    className="text-xs font-medium text-[#111827] underline underline-offset-4 hover:text-[#4B5563] cursor-pointer"
+                  >
+                    {editingVrRigs ? 'Cancel' : 'Edit VR Rigs'}
+                  </button>
+                </div>
+
+                {vrEditSaved && (
+                  <p className="text-xs font-medium text-[#111827] inline-flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>VR Rigs saved live.</span>
+                  </p>
+                )}
+
+                {editingVrRigs ? (
+                  <div className="space-y-3">
+                    {vrDrafts.map((row) => (
+                      <div
+                        key={row.id}
+                        className="p-3 bg-white border border-[#E5E7EB] rounded-xl space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            type="text"
+                            value={row.name}
+                            onChange={(e) =>
+                              setVrDrafts((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id ? { ...r, name: e.target.value } : r
+                                )
+                              )
+                            }
+                            placeholder="VR Rig Name"
+                            className="flex-1 h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-xs font-medium text-[#111827]"
+                          />
+                          {Number(row.count) > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVrDrafts((prev) =>
+                                  prev.flatMap((r) => {
+                                    if (r.id !== row.id) return [r];
+                                    const qty = Math.max(1, Math.min(20, Math.round(Number(r.count) || 1)));
+                                    const base = r.name.trim() || 'VR Rig';
+                                    return Array.from({ length: qty }, (_, i) => ({
+                                      ...r,
+                                      id: `${r.id}-u-${i + 1}-${Date.now()}`,
+                                      name: `${base} #${i + 1}`,
+                                      count: '1',
+                                    }));
+                                  })
+                                )
+                              }
+                              title="Split into independent VR rigs"
+                              className="h-8 px-2 rounded-lg border border-[#E5E7EB] text-[11px] font-medium text-[#111827] hover:border-[#111827] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Split className="w-3 h-3" />
+                              <span>Split</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVrDrafts((prev) =>
+                                prev.filter((r) => r.id !== row.id)
+                              )
+                            }
+                            aria-label="Remove VR rig"
+                            className="w-8 h-8 rounded-lg border border-[#E5E7EB] flex items-center justify-center text-[#6B7280] hover:text-[#B91C1C] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] text-[#6B7280] mb-0.5">
+                              Rate (₹/hr)
+                            </label>
+                            <input
+                              type="number"
+                              min={10}
+                              value={row.pricePerHour}
+                              onChange={(e) =>
+                                setVrDrafts((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id
+                                      ? { ...r, pricePerHour: e.target.value }
+                                      : r
+                                  )
+                                )
+                              }
+                              className="w-full h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-xs text-[#111827] tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-[#6B7280] mb-0.5">
+                              Units (1 = independent)
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={row.count}
+                              onChange={(e) =>
+                                setVrDrafts((prev) =>
+                                  prev.map((r) =>
+                                    r.id === row.id ? { ...r, count: e.target.value } : r
+                                  )
+                                )
+                              }
+                              className="w-full h-9 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg font-mono text-xs text-[#111827] tabular-nums"
+                            />
+                          </div>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={row.headsetSpec}
+                          onChange={(e) =>
+                            setVrDrafts((prev) =>
+                              prev.map((r) =>
+                                r.id === row.id ? { ...r, headsetSpec: e.target.value } : r
+                              )
+                            )
+                          }
+                          placeholder="VR Headset"
+                          className="w-full h-8 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-[11px] text-[#111827]"
+                        />
+                        <input
+                          type="text"
+                          value={row.playSpace}
+                          onChange={(e) =>
+                            setVrDrafts((prev) =>
+                              prev.map((r) =>
+                                r.id === row.id ? { ...r, playSpace: e.target.value } : r
+                              )
+                            )
+                          }
+                          placeholder="Play Space & Tracking"
+                          className="w-full h-8 px-2.5 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg text-[11px] text-[#111827]"
+                        />
+                      </div>
+                    ))}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {QUICK_VR_RIG_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.name}
+                          type="button"
+                          onClick={() =>
+                            setVrDrafts((prev) => [
+                              ...prev,
+                              {
+                                id: `vr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                name: tpl.name,
+                                headsetSpec: tpl.headsetSpec,
+                                playSpace: tpl.playSpace,
+                                pricePerHour: tpl.pricePerHour,
+                                count: '1',
+                              },
+                            ])
+                          }
+                          className="px-2 py-1 rounded-md border border-[#E5E7EB] bg-white text-[11px] font-medium text-[#111827] hover:border-[#111827] cursor-pointer"
+                        >
+                          + {tpl.name}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVrDrafts((prev) => [
+                          ...prev,
+                          {
+                            id: `vr-${Date.now()}`,
+                            name: `VR Rig #${prev.length + 1}`,
+                            headsetSpec: VR_HEADSET_PRESETS[0],
+                            playSpace: VR_PLAYSPACE_PRESETS[0],
+                            pricePerHour: '350',
+                            count: '1',
+                          },
+                        ])
+                      }
+                      className="w-full h-9 rounded-lg border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:border-[#111827] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Independent VR Rig</span>
+                    </button>
+
+                    {vrEditError && (
+                      <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+                        {vrEditError}
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={savingVrRigs}
+                      onClick={() => void handleSaveVrRigs()}
+                      className="w-full h-10 rounded-xl bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937] cursor-pointer disabled:opacity-60"
+                    >
+                      {savingVrRigs ? 'Saving VR Rigs...' : 'Save VR Rigs'}
+                    </button>
+                  </div>
+                ) : activeCafe.hasVrRigs && (activeCafe.vrRigs?.length || 0) > 0 ? (
+                  <ul className="space-y-2">
+                    {(activeCafe.vrRigs || []).map((v) => (
+                      <li
+                        key={v.id}
+                        className="flex items-start justify-between gap-2 text-xs sm:text-sm"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-medium text-[#111827]">
+                            {v.name} ({v.count} {v.count === 1 ? 'rig' : 'rigs'})
+                          </span>
+                          <p className="text-[11px] text-[#6B7280] truncate">
+                            {v.headsetSpec} · {v.playSpace}
+                          </p>
+                        </div>
+                        <span className="font-mono font-semibold tabular-nums shrink-0">
+                          ₹{v.pricePerHour}/hr
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-[#6B7280]">No VR rigs enabled</p>
                 )}
               </div>
             </dl>

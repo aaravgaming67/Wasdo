@@ -51,7 +51,7 @@
     },
     "Cafe": {
       "title": "Cafe",
-      "description": "Publicly listed gaming cafe with station hardware specs, console pods, snack menu, and business payout instructions.",
+      "description": "Publicly listed gaming cafe with station hardware specs, console stations, snack menu, and business payout instructions.",
       "type": "object",
       "properties": {
         "id": {
@@ -89,6 +89,9 @@
           "type": "string",
           "maxLength": 600
         },
+        "hasPcs": {
+          "type": "boolean"
+        },
         "hourlyPcPrice": {
           "type": "number"
         },
@@ -99,6 +102,18 @@
           "type": "boolean"
         },
         "consoles": {
+          "type": "array"
+        },
+        "hasRacingSims": {
+          "type": "boolean"
+        },
+        "racingSims": {
+          "type": "array"
+        },
+        "hasVrRigs": {
+          "type": "boolean"
+        },
+        "vrRigs": {
           "type": "array"
         },
         "snacks": {
@@ -214,7 +229,7 @@
         },
         "stationType": {
           "type": "string",
-          "enum": ["pc", "console", "mixed"]
+          "enum": ["pc", "console", "racing_sim", "vr", "mixed"]
         },
         "stationLabel": {
           "type": "string",

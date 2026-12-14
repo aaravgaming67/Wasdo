@@ -14,6 +14,13 @@ import { LoyaltyCardList } from './LoyaltyCard';
 import type { CafeLoyaltyCardEntry } from '../lib/loyalty';
 import { computeCafeRatingSummary } from '../lib/weeks';
 import { INDIAN_CITIES, matchStandardIndianCity } from '../lib/presets';
+import {
+  cafeHasConsoles,
+  cafeHasPcs,
+  cafeHasRacingSims,
+  cafeHasVrRigs,
+  getCafeStartingRate,
+} from '../lib/stations';
 
 interface ExploreCafesProps {
   cafes: Cafe[];
@@ -24,7 +31,7 @@ interface ExploreCafesProps {
 }
 
 type SpecFilter = 'all' | 'rtx4080plus' | '240hz' | '360hz';
-type ConsoleFilter = 'all' | 'consoles' | 'pc-only';
+type StationFilter = 'all' | 'pc' | 'consoles' | 'racing_sim' | 'vr';
 
 export function ExploreCafes({
   cafes,
@@ -36,7 +43,7 @@ export function ExploreCafes({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCity, setSelectedCity] = useState<string>('All');
   const [specFilter, setSpecFilter] = useState<SpecFilter>('all');
-  const [consoleFilter, setConsoleFilter] = useState<ConsoleFilter>('all');
+  const [stationFilter, setStationFilter] = useState<StationFilter>('all');
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
 
   const cities = useMemo(() => {
@@ -65,51 +72,73 @@ export function ExploreCafes({
       }
 
       if (q) {
+        const hasPcs = cafeHasPcs(cafe);
         const haystack = [
           cafe.name,
           cafe.city,
           cafe.area,
-          cafe.pcSpecs.gpu,
-          cafe.pcSpecs.cpu,
-          ...cafe.consoles.map((c) => c.name),
+          hasPcs ? cafe.pcSpecs.gpu : '',
+          hasPcs ? cafe.pcSpecs.cpu : '',
+          ...(cafeHasConsoles(cafe) ? cafe.consoles.map((c) => c.name) : []),
+          ...(cafeHasRacingSims(cafe)
+            ? (cafe.racingSims || []).flatMap((s) => [
+                s.name,
+                s.wheelbaseSpec,
+                s.motionAndDisplay,
+              ])
+            : []),
+          ...(cafeHasVrRigs(cafe)
+            ? (cafe.vrRigs || []).flatMap((v) => [
+                v.name,
+                v.headsetSpec,
+                v.playSpace,
+              ])
+            : []),
         ]
           .join(' ')
           .toLowerCase();
         if (!haystack.includes(q)) return false;
       }
 
-      if (specFilter === 'rtx4080plus') {
-        const gpu = cafe.pcSpecs.gpu.toLowerCase();
-        if (!gpu.includes('4080') && !gpu.includes('4090') && !gpu.includes('5080') && !gpu.includes('5090')) {
-          return false;
+      if (specFilter !== 'all') {
+        if (!cafeHasPcs(cafe)) return false;
+        if (specFilter === 'rtx4080plus') {
+          const gpu = cafe.pcSpecs.gpu.toLowerCase();
+          if (
+            !gpu.includes('4080') &&
+            !gpu.includes('4090') &&
+            !gpu.includes('5080') &&
+            !gpu.includes('5090')
+          ) {
+            return false;
+          }
+        } else if (specFilter === '240hz') {
+          if (cafe.pcSpecs.monitorHz < 240) return false;
+        } else if (specFilter === '360hz') {
+          if (cafe.pcSpecs.monitorHz < 360) return false;
         }
-      } else if (specFilter === '240hz') {
-        if (cafe.pcSpecs.monitorHz < 240) return false;
-      } else if (specFilter === '360hz') {
-        if (cafe.pcSpecs.monitorHz < 360) return false;
       }
 
-      if (consoleFilter === 'consoles') {
-        if (!cafe.hasConsoles || cafe.consoles.length === 0) return false;
-      } else if (consoleFilter === 'pc-only') {
-        if (cafe.hasConsoles && cafe.consoles.length > 0) return false;
-      }
+      if (stationFilter === 'pc' && !cafeHasPcs(cafe)) return false;
+      if (stationFilter === 'consoles' && !cafeHasConsoles(cafe)) return false;
+      if (stationFilter === 'racing_sim' && !cafeHasRacingSims(cafe)) return false;
+      if (stationFilter === 'vr' && !cafeHasVrRigs(cafe)) return false;
 
       return true;
     });
-  }, [cafes, searchQuery, selectedCity, specFilter, consoleFilter]);
+  }, [cafes, searchQuery, selectedCity, specFilter, stationFilter]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     selectedCity !== 'All' ||
     specFilter !== 'all' ||
-    consoleFilter !== 'all';
+    stationFilter !== 'all';
 
   const resetFilters = () => {
     setSearchQuery('');
     setSelectedCity('All');
     setSpecFilter('all');
-    setConsoleFilter('all');
+    setStationFilter('all');
   };
 
   return (
@@ -152,7 +181,7 @@ export function ExploreCafes({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by area, city, RTX 4090, PS5, or cafe name..."
+                placeholder="Search area, city, RTX 4090, PS5, Direct Drive, Quest 3, or cafe..."
                 aria-label="Search gaming cafes"
                 className="w-full h-11 pl-10 pr-9 bg-[#F8F9FA] border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder:text-[#6B7280] focus:bg-white focus:border-[#111827] transition-colors"
               />
@@ -233,20 +262,22 @@ export function ExploreCafes({
                 ))}
               </div>
 
-              <div className="inline-flex items-center p-1 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg">
+              <div className="inline-flex flex-wrap items-center p-1 bg-[#F8F9FA] border border-[#E5E7EB] rounded-lg">
                 {(
                   [
-                    { id: 'all', label: 'Any Setup' },
-                    { id: 'consoles', label: 'Has Consoles' },
-                    { id: 'pc-only', label: 'PC Only' },
+                    { id: 'all', label: 'Any Station' },
+                    { id: 'pc', label: 'Gaming PCs' },
+                    { id: 'consoles', label: 'Consoles' },
+                    { id: 'racing_sim', label: 'Racing Sims' },
+                    { id: 'vr', label: 'VR Rigs' },
                   ] as const
                 ).map((item) => (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setConsoleFilter(item.id)}
+                    onClick={() => setStationFilter(item.id)}
                     className={`px-2.5 py-1.5 min-h-[32px] text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      consoleFilter === item.id
+                      stationFilter === item.id
                         ? 'bg-white text-[#111827] border border-[#E5E7EB]'
                         : 'text-[#6B7280] hover:text-[#111827] border border-transparent'
                     }`}
@@ -364,15 +395,25 @@ export function ExploreCafes({
                   })()}
 
                   {/* Primary Title & Hourly Rate */}
-                  <div className="mt-1.5 flex items-baseline justify-between gap-4">
-                    <h2 className="text-lg sm:text-xl font-semibold text-[#111827] tracking-tight">
-                      {cafe.name}
-                    </h2>
-                    <p className="font-mono text-sm sm:text-base font-semibold text-[#111827] tabular-nums whitespace-nowrap shrink-0">
-                      ₹{cafe.hourlyPcPrice}
-                      <span className="text-xs font-normal text-[#6B7280]">/hr</span>
-                    </p>
-                  </div>
+                  {(() => {
+                    const starting = getCafeStartingRate(cafe);
+                    return (
+                      <div className="mt-1.5 flex items-baseline justify-between gap-4">
+                        <h2 className="text-lg sm:text-xl font-semibold text-[#111827] tracking-tight">
+                          {cafe.name}
+                        </h2>
+                        <p className="font-mono text-sm sm:text-base font-semibold text-[#111827] tabular-nums whitespace-nowrap shrink-0">
+                          {starting.isStartingRate && (
+                            <span className="text-xs font-normal text-[#6B7280] mr-1">
+                              from
+                            </span>
+                          )}
+                          ₹{starting.rate}
+                          <span className="text-xs font-normal text-[#6B7280]">/hr</span>
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                   {(cafe.specsProofImageUrl || cafe.specsVerified) && (
                     <div className="mt-2">
@@ -385,31 +426,68 @@ export function ExploreCafes({
 
                   {/* Unboxed Hardware Spec Strip */}
                   <div className="mt-4 pt-4 border-t border-[#E5E7EB] space-y-1.5 text-xs sm:text-sm">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-[#6B7280]">PC Rig</span>
-                      <span className="font-medium text-[#111827] text-right truncate">
-                        {cafe.pcSpecs.gpu} · {cafe.pcSpecs.cpu}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-[#6B7280]">Display &amp; Memory</span>
-                      <span className="font-mono text-xs text-[#111827] tabular-nums text-right">
-                        {cafe.pcSpecs.monitorHz}Hz · {cafe.pcSpecs.ram} · {cafe.pcSpecs.pcCount} PCs
-                      </span>
-                    </div>
+                    {cafeHasPcs(cafe) && (
+                      <>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[#6B7280]">
+                            PC Rig (₹{cafe.hourlyPcPrice}/hr)
+                          </span>
+                          <span className="font-medium text-[#111827] text-right truncate">
+                            {cafe.pcSpecs.gpu} · {cafe.pcSpecs.cpu}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[#6B7280]">Display &amp; Memory</span>
+                          <span className="font-mono text-xs text-[#111827] tabular-nums text-right">
+                            {cafe.pcSpecs.monitorHz}Hz · {cafe.pcSpecs.ram} · {cafe.pcSpecs.pcCount} PCs
+                          </span>
+                        </div>
+                      </>
+                    )}
 
                     {/* Consoles row ONLY shown if the cafe actually has consoles */}
-                    {cafe.hasConsoles && cafe.consoles.length > 0 && (
+                    {cafeHasConsoles(cafe) && (
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-[#6B7280]">Consoles</span>
                         <span className="font-medium text-[#111827] text-right truncate">
                           {cafe.consoles
-                            .map((con) =>
-                              `${con.name} (₹${con.pricePerHour}/hr${
-                                (con.extraPlayerPricePerHour ?? 0) > 0
-                                  ? ` +₹${con.extraPlayerPricePerHour}/player`
-                                  : ''
-                              })`
+                            .map(
+                              (con) =>
+                                `${con.name} (₹${con.pricePerHour}/hr${
+                                  (con.extraPlayerPricePerHour ?? 0) > 0
+                                    ? ` +₹${con.extraPlayerPricePerHour}/player`
+                                    : ''
+                                })`
+                            )
+                            .join(' · ')}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Racing Simulators row ONLY shown if configured */}
+                    {cafeHasRacingSims(cafe) && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[#6B7280]">Racing Sims</span>
+                        <span className="font-medium text-[#111827] text-right truncate">
+                          {(cafe.racingSims || [])
+                            .map(
+                              (sim) =>
+                                `${sim.count > 1 ? `${sim.count}× ` : ''}${sim.name} (₹${sim.pricePerHour}/hr)`
+                            )
+                            .join(' · ')}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* VR Rigs row ONLY shown if configured */}
+                    {cafeHasVrRigs(cafe) && (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[#6B7280]">VR Rigs</span>
+                        <span className="font-medium text-[#111827] text-right truncate">
+                          {(cafe.vrRigs || [])
+                            .map(
+                              (vr) =>
+                                `${vr.count > 1 ? `${vr.count}× ` : ''}${vr.name} (₹${vr.pricePerHour}/hr)`
                             )
                             .join(' · ')}
                         </span>
